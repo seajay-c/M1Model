@@ -1,0 +1,219 @@
+# Plan: M1 Max 64 GB LLM API Server
+
+**Goal:** Turn a dedicated M1 Max (64 GB) into an LLM server that several clients can use at once over an OpenAI-compatible API, on the LAN or over Tailscale.
+
+**Basis:** [research.md](research.md), dated 2026-11-10. Section references (§) below point into it.
+
+**Done when:**
+- Several clients can stream completions at the same time through the gateway.
+- Overload produces a queued wait or a clean 503 response, never a crash.
+- The whole stack comes back by itself after a reboot.
+
+---
+
+## Target architecture
+
+```text
+clients ──LAN/Tailscale──► gateway.py :8080 ──► engine :8000 (127.0.0.1 only)
+                           (auth, fair queue)    vllm-metal → oMLX → llama.cpp (fallback order)
+                                                  model: Qwen3.6-35B-A3B 4-bit MLX
+```
+
+---
+
+## Phase 0: Inventory and decisions (before touching anything)
+
+- [ ] Record the machine:
+  - model (MacBook Pro 14"/16" or Mac Studio): `system_profiler SPHardwareDataType`
+  - macOS version: `sw_vers`
+  - free disk space: `df -h /`
+- [ ] Confirm the macOS version is 15 or later, which vllm-metal and oMLX require. If it isn't, upgrade first or plan on llama.cpp only.
+- [ ] Decide the client list:
+  - who connects, how many at once, and their typical context length;
+  - whether they share system prompts (this decides whether SSD prefix caching is worth it);
+  - whether anyone needs vision.
+- [ ] Decide network exposure: LAN only, or Tailscale.
+- [ ] Set up SSH access (Remote Login) from your workstation.
+
+**Exit:** the hardware, OS and client needs are written in the Decisions log at the bottom of this file.
+
+## Phase 1: OS hardening for a dedicated box (§3.2–3.4)
+
+- [ ] Do a clean user setup and remove all non-essential apps and login items.
+- [ ] Power settings:
+
+  ```bash
+  sudo pmset -a sleep 0 displaysleep 0 disksleep 0 powernap 0 womp 1 autorestart 1 standby 0 autopoweroff 0
+  ```
+
+- [ ] **MacBook only:**
+  - Keep it on AC power.
+  - Pick a lid strategy: a dummy HDMI plug, or `pmset -a disablesleep 1`.
+  - Turn on High Power Mode (16" M1 Max).
+  - Cap the battery charge.
+- [ ] Turn off Spotlight (`sudo mdutil -a -i off`), Apple Intelligence & Siri, iCloud sync and Time Machine.
+- [ ] Turn on Reduce Transparency and Reduce Motion.
+- [ ] Turn off automatic macOS updates.
+- [ ] Set up auto-login for the server user. This needs FileVault off; make that decision consciously.
+- [ ] Turn on the firewall and allow only SSH and the gateway port.
+- [ ] Reboot. Record baseline memory in use when idle, from Activity Monitor or `vm_stat`.
+
+**Exit:** after a reboot the machine logs in by itself and stays awake, and idle memory use is under ~6 GB (target).
+
+## Phase 2: Unlock GPU memory (§3.1)
+
+- [ ] Test the setting: `sudo sysctl iogpu.wired_limit_mb=56320`, then read it back with `sysctl iogpu.wired_limit_mb`.
+- [ ] Install the LaunchDaemon `local.iogpu.wiredlimit.plist` so the setting is reapplied at boot.
+- [ ] Reboot and confirm the value stuck.
+- [ ] Keep it in this repo as `system/local.iogpu.wiredlimit.plist`.
+
+**Exit:** 55 GB is the GPU limit after every boot.
+
+## Phase 3: Inference engine (§2.2)
+
+- [ ] Install vllm-metal with Homebrew.
+- [ ] Download `mlx-community/Qwen3.6-35B-A3B-4bit`.
+- [ ] Serve it on `127.0.0.1:8000` with `--max-num-seqs 8` and prefix caching on.
+  - Check the flag names with `vllm serve --help` first.
+- [ ] Smoke test with `curl` against `/v1/chat/completions`, both streaming and non-streaming.
+- [ ] **Fallback A:** if vllm-metal won't run or is unstable on M1, install oMLX:
+  - `--with-custom-kernel`
+  - `--max-concurrent-requests 8 --memory-guard-gb 52`
+  - SSD cache capped at 40 GB.
+- [ ] **Fallback B:** llama.cpp `llama-server --parallel 8` with the GGUF Q4 build of the same model.
+- [ ] Save the working launch command as `scripts/start-engine.sh`.
+
+**Exit:** a single request streams at 50 tok/s or more, with no swapping.
+
+## Phase 4: Benchmark and size it
+
+- [ ] Run a load test at concurrency 1, 2, 4, 8 and 12 with `vllm-mlx bench-serve` or a small `httpx` script, using realistic prompt lengths.
+- [ ] Record for each level:
+  - aggregate tok/s
+  - per-stream tok/s
+  - time to first token (TTFT)
+  - memory pressure
+  - swap
+- [ ] Choose `GLOBAL_CONCURRENCY` at the knee of the curve (expected 4–8). Set the engine's batch size to match.
+- [ ] Test long context: check that one 32K-token prompt doesn't starve the other streams or push the machine into swap.
+- [ ] Save the results to `bench/results-YYYY-MM-DD.md`.
+
+**Exit:** the concurrency number is chosen from measurements, and swap stays at 0 under peak load.
+
+## Phase 5: Queue gateway (§4)
+
+- [ ] Move `gateway.py` out of `research.md` into `gateway/gateway.py`. Add `requirements.txt` (fastapi, uvicorn, httpx).
+- [ ] Configure it through environment variables (an `.env.example` in git, the real `.env` git-ignored):
+  - `UPSTREAM`
+  - `GATEWAY_KEYS`
+  - `GLOBAL_CONCURRENCY`
+  - `PER_KEY_CONCURRENCY`
+  - `MAX_QUEUE`
+  - the timeouts
+- [ ] Tests (pytest with a fake upstream):
+  - [ ] Requests beyond `GLOBAL_CONCURRENCY` wait in line and then complete.
+  - [ ] A single key is capped at `PER_KEY_CONCURRENCY` while other keys still get through.
+  - [ ] A full queue returns 503 with `Retry-After`.
+  - [ ] A request that waits past the queue timeout gets a 503.
+  - [ ] A client disconnecting mid-stream frees its slot.
+  - [ ] A client disconnecting while queued frees its place.
+  - [ ] A bad or missing key returns 401.
+  - [ ] An upstream outage returns 502.
+- [ ] Test end to end against the real engine with OpenAI SDK clients.
+- [ ] Optional: per-key request logs, a `model` routing map for a second model, and Prometheus metrics.
+
+**Exit:** the tests pass, and an 8+ client load test through the gateway shows fair interleaving across keys.
+
+## Phase 5b: Tool calling, vision and web search (research §7)
+
+- [ ] Restart vllm-metal with Qwen3.8-27B-4bit and `--enable-auto-tool-choice --tool-call-parser <verified name> --reasoning-parser qwen3`.
+- [ ] Run the verification checklist in research §7.8: parser name, `auto` and `required` tool calls, and whether Qwen3.8 accepts images.
+- [ ] Choose the vision setup:
+  - **A:** a Qwen3-VL-8B sidecar on `:8001` (default);
+  - **B:** Qwen3.6-27B as the single model;
+  - **C:** Qwen3.8 native images, only if the check passes.
+- [ ] Install SearXNG natively on `127.0.0.1:8888` with JSON output turned on, and add it as a LaunchAgent.
+- [ ] Add agent mode to the gateway:
+  - `server_tools` opt-in;
+  - built-in `web_search`, `fetch_url` and `view_image`;
+  - an SSRF guard;
+  - step, time and character limits;
+  - a system prompt that marks tool output as untrusted data.
+- [ ] Tests:
+  - [ ] Agent loop with a fake upstream: built-in call, then final answer.
+  - [ ] A client-defined tool call is returned to the client.
+  - [ ] The step budget is enforced.
+  - [ ] SSRF rejects 127.0.0.1, 10.x and 169.254.x.
+  - [ ] A tool error goes back to the model.
+  - [ ] No GPU slot is held while a tool runs.
+- [ ] Prompt-injection smoke test.
+- [ ] Optional: mcp-searxng for MCP clients, and Open WebUI for people using a chat UI.
+
+**Exit:** a single API request can search, read a page, look at an image and answer with citations, with no swap during 6 concurrent agent requests.
+
+## Phase 6: Run as services
+
+- [ ] Create LaunchAgents with `KeepAlive=true`:
+  - `local.llm.engine.plist`, which runs `scripts/start-engine.sh`
+  - `local.llm.gateway.plist`, which runs uvicorn on `0.0.0.0:8080`
+- [ ] Send logs to `~/Library/Logs/llm/` and set up rotation (newsyslog).
+- [ ] Add a health check: a cron/launchd job that runs `curl /status` and the engine `/v1/models` and restarts or alerts on failure.
+- [ ] Schedule a weekly reboot (memory creep has been reported on Tahoe).
+- [ ] Keep all the plists in the repo under `system/`, plus an `install.sh` that copies them into place and bootstraps them.
+
+**Exit:** a cold power-cycle brings the full stack back with no manual steps, within 5 minutes.
+
+## Phase 7: Client access and docs
+
+- [ ] Expose port 8080 on the LAN or Tailscale only. Never expose engine port 8000.
+- [ ] Issue one API key per client.
+- [ ] Write `README.md` covering:
+  - the endpoint and model name;
+  - an OpenAI SDK snippet;
+  - limits (concurrency, context, timeouts);
+  - how to restart the stack and read logs.
+
+## Phase 8 (optional): Extras
+
+- [ ] A second "quality" model, Qwen3.8-27B 4-bit, routed by the `model` field. Check the memory budget first (§1.4); if both models can't stay loaded, use oMLX LRU.
+- [ ] Speculative decoding (MTP) for coding-heavy clients. Benchmark it first, because it's slower on long context.
+- [ ] A quarterly review of new models and engines, set up as a scheduled check.
+
+---
+
+## Risks and mitigations
+
+| Risk | Mitigation |
+|---|---|
+| vllm-metal is immature on M1 (first release was Sep 2026) | Fall back to oMLX, then to llama.cpp (Phase 3) |
+| The `iogpu` sysctl key changes in a future macOS | Check it after every OS update; the LaunchDaemon just fails harmlessly |
+| The KV cache runs out at high concurrency or long context | Engine memory guard, gateway `MAX_QUEUE`, and a cap on `max_tokens` and context |
+| A macOS update resets `pmset` settings or forces a reboot | Auto-updates off, update by hand, re-run `install.sh` afterwards |
+| MacBook thermals and battery under 24/7 load | Elevate it, High Power Mode, charge cap; or run a Mac Studio |
+| Exposing the gateway beyond the LAN | Use Tailscale only, API keys, engine bound to localhost |
+
+## Planned repo layout
+
+```text
+M1Model/
+├── research.md
+├── plan.md
+├── README.md
+├── gateway/        gateway.py, requirements.txt, tests/
+├── scripts/        start-engine.sh, bench.py
+├── system/         *.plist, install.sh
+└── bench/          results-*.md
+```
+
+## Decisions log
+
+| Date | Decision | Reason |
+|---|---|---|
+| 2026-11-10 | Primary model: Qwen3.6-35B-A3B 4-bit | MoE speed on 400 GB/s bandwidth; see research §1 |
+| 2026-11-10 | Engine order: vllm-metal → oMLX → llama.cpp | Concurrency support; see research §2 |
+| 2026-11-10 | Custom Python gateway, not LiteLLM | LiteLLM rejects at its limit instead of queueing; see research §2.3 |
+| 2026-11-10 | Engine: vllm-metal (Metal-native). Model: Qwen3.8-27B 4-bit (higher quality) | User choice; tool calling and vision needed (research §7) |
+| 2026-11-10 | Server-side tools run in the gateway (agent mode), search through self-hosted SearXNG | OpenAI-style tool calling is executed by the client; the API itself must be able to search and see images |
+| | Vision path A, B or C | _fill in Phase 5b_ |
+| | Hardware model / macOS version | _fill in Phase 0_ |
+| | GLOBAL_CONCURRENCY | _fill in Phase 4_ |
