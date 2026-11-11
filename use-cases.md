@@ -164,6 +164,26 @@ Notes:
 5. **Research on demand (5):** once agent mode is solid.
 6. Everything else as wanted.
 
+## Where the M1 server plugs into your other projects
+
+Found by scanning your other Claude Code sessions on 2026-11-10. Ranked by payoff.
+
+| # | Project | Current LLM setup | Where the M1 helps | Effort |
+|---|---|---|---|---|
+| 1 | **PlutusBot** (`cmm519/plutus-assistant`): Telegram home assistant for Plex, Sonarr, SABnzbd, Home Assistant and Kometa | Anthropic SDK, through **OmniRoute** (`ANTHROPIC_BASE_URL`), to `claude-opus-5-5`. The `any-model` worktree already loosens the Opus requirement | Add the M1 gateway as an **OmniRoute provider** and route the cheap, high-volume calls to it: **Main Bot routing (effort `low`)**, Kometa `CollectionSpec` filling ("make a nature shows list"), daily Telegram reports (SABnzbd failed imports, media status). Keep Claude for module bots and dev work. All household data stays on the LAN | Low: OmniRoute config only |
+| 2 | **OmniRoute** (self-hosted router on Unraid) | Routes to free and cloud providers | Register the M1 as a provider once, and every app behind OmniRoute can use it, with fallback to cloud when the M1 is busy or down | Low |
+| 3 | **Cyprus Communications LLC** (small IT/MSP) | None yet | The business model is to **take the first call and forward the issue to the right outsourced vendor**. That is an intake → classify → route-to-vendor → draft-reply job: the email triage pattern (#4 above) with a vendor table. Client data stays on-prem, which is a selling point. Also: drafting proposals and SOWs, summarizing vendor quotes, and the `agents/` folder | Medium |
+| 4 | **ProjectManager** (master planner over all repos) | Claude | A weekly **"what changed in my starred repos" digest** after the existing GitHub sync script runs. Per-repo summaries and tags to feed the planner, so Claude reads short summaries instead of whole repos | Low/Med |
+| 5 | **Claude helpers for atomic tasks** (your earlier 2× RTX 2080 + Ollama idea) | Ollama on the 2080s | The M1 becomes a second (or the main) helper endpoint. It has more memory (64 GB vs 2×8 GB), so it can run larger models. Possible split: 2080s for small, fast coding helpers; M1 for general, vision and longer context | Low |
+| 6 | **OpenExecutive** (starred) | Needs a paid API | The local API can be the backend instead of a paid key: it's OpenAI-compatible, and Anthropic-compatible through OmniRoute | Low |
+| 7 | **Plutus dev cron** (daily ticket triage agent) | Claude Code | Pre-triage tickets locally (dedupe, label, summarize), so the Claude run only gets the actionable ones | Low |
+
+Notes:
+- **[I]** PlutusBot uses the **Anthropic Messages** format, and the M1 engine speaks OpenAI format. OmniRoute is the translation layer. Alternatively, vllm-mlx and oMLX serve `/v1/messages` natively (research §2.2).
+- **[I]** PlutusBot's `13-claude-reasoner` hard-codes Opus-only request rules: adaptive thinking, no `tool_choice`, `output_config.effort`. Routing those calls to Qwen needs a model-agnostic Reasoner, which is what the `any-model` branch is for.
+- **[I]** Keep the safety rule PlutusBot already follows: the model fills validated specs and never writes config or performs actions directly.
+- Not a fit: Play (nyrna + Playnite) and SE-PROJECT-TEMPLATE. No LLM workload there.
+
 ## Open questions for you
 
 - Where should results land: phone push, email, Obsidian or Home Assistant?
