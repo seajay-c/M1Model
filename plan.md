@@ -217,6 +217,11 @@ M1Model/
 | 2026-11-12 | Mac layout mirrors VM: repo at `/Users/m1max/Repos/mine/seajay-c/M1Model`; `~/models` (HF_HOME), `~/cache`, `~/logs`, `~/.config/m1model` | One mental map across machines |
 | 2026-11-12 | Models live only on the Mac's internal SSD; no copies on Unraid or elsewhere | Load speed; no need for duplicates |
 | 2026-11-12 | GitHub is the primary repo sync; rsync-over-SSH is a smoke-tested fallback between all LAN hosts (`scripts/rsync-smoke.sh`, `scripts/hosts.conf`) | One source of truth, with a known-good fallback |
+| 2026-11-12 | Clients: the user + their automations; concurrency via the gateway queue | Phase 0 |
+| 2026-11-12 | Workload: short automation prompts (some tool use) + long-context SWE agent runs lasting hours–days | Phase 0; agent loops resend growing history, so prefix caching (incl. oMLX SSD cache) is worth it |
+| 2026-11-12 | Vision: not needed yet | Phase 0; Phase 5b deferred |
+| 2026-11-12 | Exposure: LAN + Tailscale (Tailscale is a hard dependency; run as a headless LaunchDaemon) | Phase 0 |
+| 2026-11-12 | Lid: open with display off preferred for multi-day loads (better cooling); closed only with `pmset disablesleep 1` | Phase 0; thermal throttling risk on long runs |
 | | Vision path A, B or C | _fill in Phase 5b_ |
-| | Hardware model / macOS version | _fill in Phase 0_ |
+| 2026-11-12 | Hardware: MacBook Pro 16" (MacBookPro18,2), M1 Max 10-core, 64 GB, 926 GB SSD (881 GB free). macOS 27.2.1. FileVault off. On AC. Currently on Wi-Fi (en0) | Phase 0 inventory; macOS ≥15 requirement met |
 | | GLOBAL_CONCURRENCY | _fill in Phase 4_ |
