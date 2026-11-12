@@ -214,6 +214,9 @@ M1Model/
 | 2026-11-10 | Custom Python gateway, not LiteLLM | LiteLLM rejects at its limit instead of queueing; see research §2.3 |
 | 2026-11-10 | Engine: vllm-metal (Metal-native). Model: Qwen3.8-27B 4-bit (higher quality) | User choice; tool calling and vision needed (research §7) |
 | 2026-11-10 | Server-side tools run in the gateway (agent mode), search through self-hosted SearXNG | OpenAI-style tool calling is executed by the client; the API itself must be able to search and see images |
+| 2026-11-12 | Mac layout mirrors VM: repo at `/Users/m1max/Repos/mine/seajay-c/M1Model`; `~/models` (HF_HOME), `~/cache`, `~/logs`, `~/.config/m1model` | One mental map across machines |
+| 2026-11-12 | Models live only on the Mac's internal SSD; no copies on Unraid or elsewhere | Load speed; no need for duplicates |
+| 2026-11-12 | GitHub is the primary repo sync; rsync-over-SSH is a smoke-tested fallback between all LAN hosts (`scripts/rsync-smoke.sh`, `scripts/hosts.conf`) | One source of truth, with a known-good fallback |
 | | Vision path A, B or C | _fill in Phase 5b_ |
 | | Hardware model / macOS version | _fill in Phase 0_ |
 | | GLOBAL_CONCURRENCY | _fill in Phase 4_ |
