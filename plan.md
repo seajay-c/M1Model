@@ -222,6 +222,7 @@ M1Model/
 | 2026-11-12 | Vision: not needed yet | Phase 0; Phase 5b deferred |
 | 2026-11-12 | Exposure: LAN + Tailscale (Tailscale is a hard dependency; run as a headless LaunchDaemon) | Phase 0 |
 | 2026-11-12 | Lid: open with display off preferred for multi-day loads (better cooling); closed only with `pmset disablesleep 1` | Phase 0; thermal throttling risk on long runs |
+| 2026-11-12 | Phase 1 applied (`scripts/phase1-harden.sh`) and verified after reboot: auto-login, no sleep, High Power Mode, Spotlight off, firewall on, Tailscale `m1max` = m1max | Idle baseline memory still to measure once settled (1 min after boot: ~8 GB active+wired, load still high) |
 | | Vision path A, B or C | _fill in Phase 5b_ |
 | 2026-11-12 | Hardware: MacBook Pro 16" (MacBookPro18,2), M1 Max 10-core, 64 GB, 926 GB SSD (881 GB free). macOS 27.2.1. FileVault off. On AC. Currently on Wi-Fi (en0) | Phase 0 inventory; macOS ≥15 requirement met |
 | | GLOBAL_CONCURRENCY | _fill in Phase 4_ |
