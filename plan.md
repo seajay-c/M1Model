@@ -71,17 +71,19 @@ clients ──LAN/Tailscale──► gateway.py :8080 ──► engine :8000 (12
 
 ## Phase 3: Inference engine (§2.2)
 
-- [ ] Install vllm-metal with Homebrew.
-- [ ] Download `mlx-community/Qwen3.6-35B-A3B-4bit`.
-- [ ] Serve it on `127.0.0.1:8000` with `--max-num-seqs 8` and prefix caching on.
+- [x] Install vllm-metal with Homebrew.
+- [x] Download `mlx-community/Qwen3.6-35B-A3B-4bit`.
+- [x] Serve it on `127.0.0.1:8000` with `--max-num-seqs 8` and prefix caching on.
   - Check the flag names with `vllm serve --help` first.
-- [ ] Smoke test with `curl` against `/v1/chat/completions`, both streaming and non-streaming.
+- [x] Smoke test with `curl` against `/v1/chat/completions`, both streaming and non-streaming.
 - [ ] **Fallback A:** if vllm-metal won't run or is unstable on M1, install oMLX:
   - `--with-custom-kernel`
   - `--max-concurrent-requests 8 --memory-guard-gb 52`
   - SSD cache capped at 40 GB.
 - [ ] **Fallback B:** llama.cpp `llama-server --parallel 8` with the GGUF Q4 build of the same model.
-- [ ] Save the working launch command as `scripts/start-engine.sh`.
+- [x] Save the working launch command as `scripts/start-engine.sh`.
+
+- [x] **Chosen engine: mlx-lm server** (`--decode-concurrency 8 --prompt-concurrency 8`). vllm-metal 0.33.0 worked but ran 23 tok/s single-stream vs 51 tok/s for mlx-lm server; oMLX and llama.cpp fallbacks not needed. See `bench/results-2026-11-12.md`.
 
 **Exit:** a single request streams at 50 tok/s or more, with no swapping.
 
@@ -224,6 +226,7 @@ M1Model/
 | 2026-11-12 | Lid: open with display off preferred for multi-day loads (better cooling); closed only with `pmset disablesleep 1` | Phase 0; thermal throttling risk on long runs |
 | 2026-11-12 | Phase 1 applied (`scripts/phase1-harden.sh`) and verified after reboot: auto-login, no sleep, High Power Mode, Spotlight off, firewall on, Tailscale `m1max` = 100.67.98.112 | Idle baseline memory still to measure once settled (1 min after boot: ~8 GB active+wired, load still high) |
 | 2026-11-12 | Phase 2 applied (`scripts/phase2-gpu-limit.sh`, `system/local.iogpu.wiredlimit.plist`) and verified after reboot: `iogpu.wired_limit_mb=56320` (55 GB) | LaunchDaemon ran at boot, exit 0 |
+| 2026-11-12 | Engine: mlx-lm server (bundled with vllm-metal 0.33.0), not vllm-metal. 51 tok/s single, 136 tok/s aggregate at 8 streams; drops connections above 8 | Phase 3; `bench/results-2026-11-12.md`. Gateway must cap at ≤8 |
 | | Vision path A, B or C | _fill in Phase 5b_ |
 | 2026-11-12 | Hardware: MacBook Pro 16" (MacBookPro18,2), M1 Max 10-core, 64 GB, 926 GB SSD (881 GB free). macOS 27.2.1. FileVault off. On AC. Currently on Wi-Fi (en0) | Phase 0 inventory; macOS ≥15 requirement met |
 | | GLOBAL_CONCURRENCY | _fill in Phase 4_ |
