@@ -28,6 +28,11 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from agent import AgentConfig, Tools, completion_to_sse, run_agent
 
 
+# reasoning_effort values the model's chat template rejects → nearest accepted one
+# (template accepts low, medium, xhigh; xhigh is its default).
+EFFORT_MAP = {"none": "low", "minimal": "low", "high": "xhigh", "max": "xhigh"}
+
+
 def _env(name: str, default: str) -> str:
     return os.getenv(name, default)
 
@@ -229,6 +234,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 and parsed["model"] != gw.cfg.served_model):
             gw.stats["model_rewrites"] = gw.stats.get("model_rewrites", 0) + 1
             parsed["model"] = gw.cfg.served_model
+            body = json.dumps(parsed).encode()
+        effort = parsed.get("reasoning_effort")
+        if isinstance(effort, str) and effort in EFFORT_MAP:
+            # The 27B's chat template rejects anything but low/medium/xhigh with a 500.
+            # OpenAI clients (and OmniRoute translating Claude Code) send high/minimal/etc.
+            parsed["reasoning_effort"] = EFFORT_MAP[effort]
             body = json.dumps(parsed).encode()
         wants_stream = bool(parsed.get("stream"))
         if path == "chat/completions" and "server_tools" in parsed:
