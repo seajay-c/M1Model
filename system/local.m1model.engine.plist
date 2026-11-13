@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Inference engine (mlx-lm server) on 127.0.0.1:8000 (plan.md Phase 3-4). Installed by scripts/install-services.sh into ~/Library/LaunchAgents (runs at auto-login). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.m1model.engine</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/Users/m1max/Repos/mine/seajay-c/M1Model/scripts/start-engine.sh</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/opt/homebrew/sbin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>HF_HOME</key><string>/Users/m1max/models/hf</string>
+    <key>HF_HUB_OFFLINE</key><string>1</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>SoftResourceLimits</key><dict><key>NumberOfFiles</key><integer>8192</integer></dict>
+  <key>StandardOutPath</key><string>/Users/m1max/logs/engine.log</string>
+  <key>StandardErrorPath</key><string>/Users/m1max/logs/engine.log</string>
+</dict>
+</plist>
