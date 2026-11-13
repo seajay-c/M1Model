@@ -55,7 +55,9 @@ export ANTHROPIC_DEFAULT_SONNET_MODEL="$MODEL"
 export ANTHROPIC_DEFAULT_HAIKU_MODEL="$MODEL"
 export CLAUDE_CODE_SUBAGENT_MODEL="$MODEL"
 # Compact well before the model's 262k limit (Claude Code assumes 1M for unknown models).
-export CLAUDE_CODE_AUTO_COMPACT_WINDOW="${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-160000}"
+# 90k, not more: an uncached prompt prefills at ~60-100 tok/s, so 90k is ~15-25 min worst
+# case, inside the 30 min timeouts; smaller prompts are also faster every turn.
+export CLAUDE_CODE_AUTO_COMPACT_WINDOW="${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-90000}"
 # Claude Code gives up on a request after 10 min by default; an uncached 68k-token prompt
 # takes ~12.5 min to prefill on the 27B. 30 min = the gateway's request timeout.
 export API_TIMEOUT_MS="${API_TIMEOUT_MS:-1800000}"
