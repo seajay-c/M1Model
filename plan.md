@@ -177,8 +177,8 @@ clients ──LAN/Tailscale──► gateway.py :8080 ──► engine :8000 (12
 - [ ] Issue one API key per client. Done so far: `corbin`, `automations`, `omniroute` (2026-11-12).
 - [ ] Register the gateway as a provider in **OmniRoute** (Docker on Unraid `Plutus`, dashboard `:20128`), so apps behind OmniRoute (PlutusBot first) can use the M1 and fail over to the cloud:
   - [x] Gateway key `omniroute` created. Unraid (`plutus`, 100.68.114.6) is on Tailscale: host and the OmniRoute container both reach `http://100.67.98.112:8080` (200). MagicDNS names don't resolve inside the container, so use the IP.
-  - [ ] Dashboard: Providers → add an OpenAI-compatible node, base URL `http://100.67.98.112:8080/v1`, the `omniroute` key, import models, max concurrent 3 (= per-key cap, so overflow fails over instead of queueing).
-  - [ ] Test a chat + a tool call through OmniRoute; check whether OmniRoute passes `server_tools` and `enable_thinking` through (unknown fields may be stripped).
+  - [x] Added via the management API (2026-11-12): node `openai-compatible-chat-m1max` (prefix `m1`, base URL `http://100.67.98.112:8080/v1`), connection `m1max` with the `omniroute` key, active, max concurrent 3 (= per-key cap, so overflow fails over instead of queueing). Model synced: `mlx-community/Qwen3.6-35B-A3B-4bit`. Connection test OK (55 ms); OmniRoute test message → "2" in ~1 s, seen in the gateway log from 100.68.114.6.
+  - [ ] Test a chat + a tool call through OmniRoute's `/v1` with a client key (needs an OmniRoute API key); check whether OmniRoute passes `server_tools` and `enable_thinking` through (unknown fields may be stripped).
   - [ ] Point PlutusBot's cheap calls (Main Bot routing, Kometa specs, daily reports) at the M1 model in OmniRoute.
 - [ ] Write `README.md` covering:
   - the endpoint and model name;
