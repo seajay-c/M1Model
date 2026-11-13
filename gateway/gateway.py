@@ -48,7 +48,7 @@ class Config:
     long_concurrency: int = 1
     max_queue: int = 64                # max requests waiting at once
     queue_timeout_s: float = 900       # a 32K prompt alone takes ~55 s to first token
-    request_timeout_s: float = 1800    # upstream read timeout (non-streaming waits for the whole answer)
+    request_timeout_s: float = 3600    # upstream read timeout (non-streaming waits for the whole answer)
     disconnect_poll_s: float = 0.25
     # Single-model server: any other model name (e.g. Claude Code's "claude-haiku-...") is
     # rewritten to this, so the engine never tries to load a model it doesn't have. "" = off.
@@ -69,7 +69,7 @@ class Config:
             long_concurrency=int(_env("LONG_CONCURRENCY", "1")),
             max_queue=int(_env("MAX_QUEUE", "64")),
             queue_timeout_s=float(_env("QUEUE_TIMEOUT_S", "900")),
-            request_timeout_s=float(_env("REQUEST_TIMEOUT_S", "1800")),
+            request_timeout_s=float(_env("REQUEST_TIMEOUT_S", "3600")),
             served_model=_env("SERVED_MODEL", ""),
             agent=AgentConfig(
                 searxng_url=_env("SEARXNG_URL", AgentConfig.searxng_url),

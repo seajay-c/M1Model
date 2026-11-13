@@ -54,16 +54,20 @@ On another tailnet machine, copy the script over and put the `claude-code` key i
 `claude-m1 --omniroute` (or `M1_VIA=omniroute`) sends the same model through OmniRoute instead, with an OmniRoute key in
 `~/.config/m1model/omniroute-claude.key` (falls back to `omniroute-test.key`). OmniRoute translates to
 `/v1/chat/completions` and sets `reasoning_effort`, which turns thinking on, so turns are slower than direct.
+`scripts/claude-omniroute.sh` is the same as `claude-m1 --omniroute` but takes no flag, for tools that only accept a
+binary path. vm1 has it as `~/.local/bin/claude-omniroute`; T3 Code there uses it as a second Claude provider
+(Settings → Providers → Add provider → Claude, binary path `/home/vm1/.local/bin/claude-omniroute`), next to the
+normal Claude one.
 Check its work: this is a 27B local model, not Opus. It's slow on big prompts (see Limits), so long Claude Code sessions take a while per turn until the prompt cache warms up.
 
 ## Limits
 
 | | |
 |---|---|
-| Context | 262k tokens. Claude Code compacts at 90k (`claude-m1.sh` sets this, so a cache miss stays inside the 30 min timeouts). |
+| Context | 262k tokens. Claude Code compacts at 90k (`claude-m1.sh` sets this, so a cache miss stays inside the 60 min timeouts). |
 | Concurrency | 4 requests generate at once; 3 per key. Prompts over 8k tokens prefill one at a time. |
 | Queue | 64 waiting requests; past that, `503` with `Retry-After`. |
-| Timeouts | 900 s waiting in the queue, 1800 s per request. |
+| Timeouts | 900 s waiting in the queue, 3600 s per request. |
 | Speed | About 20 tok/s for one stream, about 27 tok/s total across 4 (7 each). A ~25k-token prompt takes about 8.5 min before the first token; repeated prompt prefixes are cached (RAM + SSD), so agent loops speed up after the first turn. |
 
 Errors: `401` bad or missing key, `503` queue full or queue timeout, `502` engine down.
@@ -112,7 +116,7 @@ Gateway tests: `cd gateway && .venv/bin/python -m pytest`.
 
 ```
 gateway/   FastAPI queue gateway + agent mode, with tests
-scripts/   start/install/health/reboot scripts, claude-m1.sh, add-key.sh
+scripts/   start/install/health/reboot scripts, claude-m1.sh, claude-omniroute.sh, add-key.sh
 system/    LaunchAgent/Daemon plists, SearXNG settings
 bench/     benchmarks and results
 plan.md    phases, decisions log    research.md  background research
