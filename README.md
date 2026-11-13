@@ -60,7 +60,7 @@ Check its work: this is a 27B local model, not Opus. It's slow on big prompts (s
 
 | | |
 |---|---|
-| Context | 262k tokens. Claude Code compacts at 160k (`claude-m1.sh` sets this). |
+| Context | 262k tokens. Claude Code compacts at 90k (`claude-m1.sh` sets this, so a cache miss stays inside the 30 min timeouts). |
 | Concurrency | 4 requests generate at once; 3 per key. Prompts over 8k tokens prefill one at a time. |
 | Queue | 64 waiting requests; past that, `503` with `Retry-After`. |
 | Timeouts | 900 s waiting in the queue, 1800 s per request. |
