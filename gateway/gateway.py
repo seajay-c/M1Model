@@ -6,6 +6,9 @@ Requests wait here, fairly, instead of being rejected or piling up inside the en
 
   per-key slot  ->  long-prompt lane (only for big prompts)  ->  global slot  ->  engine
 
+Agent mode (Phase 5b): a chat request with "server_tools": [...] runs the tool loop in agent.py.
+Each model call takes a slot as above; tools run with no slot held.
+
 Run:  scripts/start-gateway.sh   (reads ~/.config/m1model/gateway.env)
 """
 from __future__ import annotations
@@ -21,6 +24,8 @@ from dataclasses import dataclass, field
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+
+from agent import AgentConfig, Tools, completion_to_sse, run_agent
 
 
 def _env(name: str, default: str) -> str:
@@ -40,6 +45,7 @@ class Config:
     queue_timeout_s: float = 900       # a 32K prompt alone takes ~55 s to first token
     request_timeout_s: float = 1800    # upstream read timeout (non-streaming waits for the whole answer)
     disconnect_poll_s: float = 0.25
+    agent: AgentConfig = field(default_factory=AgentConfig)
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -56,6 +62,14 @@ class Config:
             max_queue=int(_env("MAX_QUEUE", "64")),
             queue_timeout_s=float(_env("QUEUE_TIMEOUT_S", "900")),
             request_timeout_s=float(_env("REQUEST_TIMEOUT_S", "1800")),
+            agent=AgentConfig(
+                searxng_url=_env("SEARXNG_URL", AgentConfig.searxng_url),
+                max_steps=int(_env("AGENT_MAX_STEPS", "6")),
+                time_budget_s=float(_env("AGENT_TIME_BUDGET_S", "600")),
+                tool_timeout_s=float(_env("AGENT_TOOL_TIMEOUT_S", "20")),
+                tool_chars=int(_env("AGENT_TOOL_CHARS", "8000")),
+                user_agent=_env("AGENT_USER_AGENT", AgentConfig.user_agent),
+            ),
         )
 
 
@@ -206,6 +220,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         except ValueError:
             parsed = {}
         wants_stream = bool(parsed.get("stream"))
+        if path == "chat/completions" and "server_tools" in parsed:
+            return await agent_request(parsed, user, request, wants_stream)
         long = estimate_prompt_tokens(parsed) > gw.cfg.long_prompt_tokens
 
         slot = Slot(gw, user, long)
@@ -241,6 +257,49 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             slot.release()
         return Response(data, status_code=upstream.status_code,
                         media_type=upstream.headers.get("content-type", "application/json"))
+
+    async def model_call(payload: dict, user: str, request: Request) -> tuple[int, dict]:
+        """One non-streaming engine call that holds a slot only while it runs."""
+        payload = {**payload, "stream": False}
+        slot = Slot(gw, user, estimate_prompt_tokens(payload) > gw.cfg.long_prompt_tokens)
+        await slot.acquire(request)
+        try:
+            r = await gw.client.post("/v1/chat/completions", json=payload, headers=gw.upstream_headers())
+        except Exception:
+            gw.stats["upstream_errors"] += 1
+            raise HTTPException(502, "upstream unavailable")
+        finally:
+            slot.release()
+        try:
+            return r.status_code, r.json()
+        except ValueError:
+            gw.stats["upstream_errors"] += 1
+            raise HTTPException(502, "upstream returned non-JSON")
+
+    async def agent_request(body: dict, user: str, request: Request, wants_stream: bool):
+        gw.stats["agent_requests"] = gw.stats.get("agent_requests", 0) + 1
+
+        async def vision(data_url: str, question: str) -> str:
+            status, d = await model_call({
+                "model": body.get("model", ""), "max_tokens": 800,
+                "messages": [{"role": "user", "content": [
+                    {"type": "image_url", "image_url": {"url": data_url}},
+                    {"type": "text", "text": question}]}]}, user, request)
+            if status != 200:
+                raise RuntimeError(f"vision call failed: HTTP {status}")
+            return d["choices"][0]["message"].get("content") or "(no answer)"
+
+        status, data = await run_agent(
+            body, lambda p: model_call(p, user, request), Tools(gw.cfg.agent, vision), gw.cfg.agent,
+            is_disconnected=request.is_disconnected)
+        if wants_stream and status == 200:
+            chunks = completion_to_sse(data)
+
+            async def gen():
+                for c in chunks:
+                    yield c
+            return StreamingResponse(gen(), media_type="text/event-stream")
+        return JSONResponse(data, status_code=status)
 
     @app.get("/v1/models")
     async def models(request: Request):

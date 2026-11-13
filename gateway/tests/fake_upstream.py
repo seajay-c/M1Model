@@ -4,7 +4,10 @@ Request body extras control behaviour:
   fake_delay        seconds to wait before answering (non-streaming) or before the first chunk
   fake_chunks       number of SSE chunks to stream (default 3)
   fake_chunk_delay  seconds between chunks
-It records how many requests were in flight at once.
+  fake_agent        scripted tool-calling behaviour for agent-mode tests (see _agent_reply)
+  fake_url          URL the scripted model passes to fetch_url / view_image
+It records how many requests were in flight at once, and every agent-mode body.
+Also serves a fake SearXNG (/search) and a test page (/page).
 """
 import asyncio
 import json
@@ -15,7 +18,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 def create_fake() -> FastAPI:
     app = FastAPI()
-    st = {"in_flight": 0, "max_in_flight": 0, "completed": 0, "cancelled": 0, "log": []}
+    st = {"in_flight": 0, "max_in_flight": 0, "completed": 0, "cancelled": 0, "log": [],
+          "bodies": [], "searches": []}
     app.state.st = st
 
     def enter(tag):
@@ -31,7 +35,14 @@ def create_fake() -> FastAPI:
     @app.post("/v1/chat/completions")
     async def chat(request: Request):
         b = await request.json()
+        st["bodies"].append(b)
         tag = b.get("tag", "")
+        if not b.get("stream"):
+            reply = _agent_reply(b)
+            if reply is not None:
+                return JSONResponse({"id": "x", "object": "chat.completion", "model": "fake-model",
+                                     "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+                                     "choices": [{"index": 0, **reply}]})
         delay = float(b.get("fake_delay", 0))
         if not b.get("stream"):
             enter(tag)
@@ -60,8 +71,64 @@ def create_fake() -> FastAPI:
                 leave(tag, ok)
         return StreamingResponse(gen(), media_type="text/event-stream")
 
+    @app.get("/search")
+    async def search(q: str, format: str = "html"):
+        st["searches"].append(q)
+        if q == "slow":
+            await asyncio.sleep(1.0)
+        return {"results": [{"title": "Example Result", "url": "https://example.com/a",
+                             "content": "the answer is 42"}]}
+
+    @app.get("/page")
+    async def page():
+        from fastapi.responses import HTMLResponse
+        return HTMLResponse("<html><head><title>T</title><script>evil()</script></head>"
+                            "<body><p>Hello page</p></body></html>")
+
     @app.get("/v1/models")
     async def models():
         return {"object": "list", "data": [{"id": "fake-model", "object": "model"}]}
 
     return app
+
+
+def _call(name, args):
+    return {"id": f"call_{name}", "type": "function",
+            "function": {"name": name, "arguments": json.dumps(args)}}
+
+
+def _agent_reply(b):
+    """Scripted model for agent tests. Returns a choice dict, or None for normal behaviour."""
+    msgs = b.get("messages") or []
+    first = msgs[-1].get("content") if msgs else None
+    if isinstance(first, list) and any(p.get("type") == "image_url" for p in first):
+        return {"finish_reason": "stop", "message": {"role": "assistant", "content": "saw a blue circle"}}
+    mode = b.get("fake_agent")
+    if not mode:
+        return None
+    tool_msgs = [m for m in msgs if m.get("role") == "tool"]
+    def calls(*c):
+        return {"finish_reason": "tool_calls",
+                "message": {"role": "assistant", "content": None, "tool_calls": list(c)}}
+    def final():
+        return {"finish_reason": "stop",
+                "message": {"role": "assistant", "content": "ANSWER: " + (tool_msgs[-1]["content"] if tool_msgs else "")}}
+    if mode == "always":
+        return calls(_call("web_search", {"query": "again"}))
+    if mode == "client":
+        return calls(_call("my_tool", {"x": 1}))
+    if mode == "mixed":
+        return calls(_call("web_search", {"query": "q"}), _call("my_tool", {"x": 1}))
+    if tool_msgs:
+        return final()
+    if mode == "search":
+        return calls(_call("web_search", {"query": "q"}))
+    if mode == "slow":
+        return calls(_call("web_search", {"query": "slow"}))
+    if mode == "fetch":
+        return calls(_call("fetch_url", {"url": b["fake_url"]}))
+    if mode == "image":
+        return calls(_call("view_image", {"url": b["fake_url"], "question": "what is it?"}))
+    if mode == "badargs":
+        return calls({"id": "c1", "type": "function", "function": {"name": "web_search", "arguments": "{not json"}})
+    return None
