@@ -89,16 +89,18 @@ clients ──LAN/Tailscale──► gateway.py :8080 ──► engine :8000 (12
 
 ## Phase 4: Benchmark and size it
 
-- [ ] Run a load test at concurrency 1, 2, 4, 8 and 12 with `vllm-mlx bench-serve` or a small `httpx` script, using realistic prompt lengths.
-- [ ] Record for each level:
+- [x] Run a load test at concurrency 1, 2, 4, 8 and 12 with `vllm-mlx bench-serve` or a small `httpx` script, using realistic prompt lengths.
+- [x] Record for each level:
   - aggregate tok/s
   - per-stream tok/s
   - time to first token (TTFT)
   - memory pressure
   - swap
-- [ ] Choose `GLOBAL_CONCURRENCY` at the knee of the curve (expected 4–8). Set the engine's batch size to match.
-- [ ] Test long context: check that one 32K-token prompt doesn't starve the other streams or push the machine into swap.
-- [ ] Save the results to `bench/results-YYYY-MM-DD.md`.
+- [x] Choose `GLOBAL_CONCURRENCY` at the knee of the curve (expected 4–8). Set the engine's batch size to match.
+- [x] Test long context: check that one 32K-token prompt doesn't starve the other streams or push the machine into swap.
+- [x] Save the results to `bench/results-YYYY-MM-DD.md`.
+
+- [x] **Result:** `GLOBAL_CONCURRENCY=4`, engine `--decode-concurrency 4 --prompt-concurrency 2`. One 32K prompt cuts other streams to ~1/5 speed for ~1 min (no swap), so the gateway should allow only one long (>~8k token) request at a time. See `bench/results-2026-11-12.md`.
 
 **Exit:** the concurrency number is chosen from measurements, and swap stays at 0 under peak load.
 
@@ -229,4 +231,6 @@ M1Model/
 | 2026-11-12 | Engine: mlx-lm server (bundled with vllm-metal 0.33.0), not vllm-metal. 51 tok/s single, 136 tok/s aggregate at 8 streams; drops connections above 8 | Phase 3; `bench/results-2026-11-12.md`. Gateway must cap at ≤8 |
 | | Vision path A, B or C | _fill in Phase 5b_ |
 | 2026-11-12 | Hardware: MacBook Pro 16" (MacBookPro18,2), M1 Max 10-core, 64 GB, 926 GB SSD (881 GB free). macOS 27.2.1. FileVault off. On AC. Currently on Wi-Fi (en0) | Phase 0 inventory; macOS ≥15 requirement met |
-| | GLOBAL_CONCURRENCY | _fill in Phase 4_ |
+| 2026-11-12 | GLOBAL_CONCURRENCY = 4 (engine decode 4, prompt 2). 4→8 streams adds only 7% throughput while per-stream speed halves | Phase 4; `bench/results-2026-11-12.md` |
+| 2026-11-12 | Long prompts (>~8k tokens): one at a time in the gateway. A 32K prompt slows other streams ~5× for ~1 min | Phase 4; implement in Phase 5 |
+| 2026-11-12 | `hosts.conf` uses Tailscale IPs (m1max, vm1); unraid stays on LAN until it joins the tailnet | rsync smoke test passes both |
