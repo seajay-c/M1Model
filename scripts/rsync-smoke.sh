@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # rsync smoke test: from THIS machine to every other host in hosts.conf.
 # GitHub is the primary sync path; this just proves rsync-over-SSH works
-# between all LAN boxes so it's a known-good fallback.
+# between all boxes (Tailscale or LAN) so it's a known-good fallback.
 #
 # Per host it checks: SSH key auth, remote rsync present, push, pull-back,
 # checksum match (incl. spaces/unicode names, symlink, exec bit, 64 MB file),
@@ -35,7 +35,7 @@ manifest() { (cd "$1" && find . -type f -o -type l | LC_ALL=C sort | while read 
   else echo "F $f $(ls -l "$f" | cut -c1-10) $(cksum < "$f" | awk '{print $1}')"; fi
 done); }
 
-self_ips=" $(hostname -I 2>/dev/null || ipconfig getifaddr en0 2>/dev/null) "
+self_ips=" $(hostname -I 2>/dev/null || ipconfig getifaddr en0 2>/dev/null) $(tailscale ip -4 2>/dev/null) "
 want=("$@")
 pass=0; fail=0; results=()
 
@@ -43,7 +43,7 @@ while read -r -u 3 name target scratch; do
   [[ -z "${name:-}" || "$name" == \#* ]] && continue
   if ((${#want[@]})) && [[ " ${want[*]} " != *" $name "* ]]; then continue; fi
   host="${target#*@}"
-  if [[ "$self_ips" == *" $host "* || "$name" == "$(hostname -s)" ]]; then continue; fi
+  if [[ "$self_ips" == *" $host "* || "$name" == "$(hostname -s | tr '[:upper:]' '[:lower:]')" ]]; then continue; fi
   if [[ "$host" == *_IP ]]; then results+=("SKIP  $name  (address not set in hosts.conf)"); continue; fi
 
   dest="$scratch/rsync-smoke-$(hostname -s)-$$"
