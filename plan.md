@@ -128,7 +128,7 @@ clients ──LAN/Tailscale──► gateway.py :8080 ──► engine :8000 (12
 
 - [x] Also done: long-prompt lane (`LONG_PROMPT_TOKENS=8000`, one at a time), disconnect detection while queued, `/status` per-key counts, OpenAI SDK test over Tailscale and from vm1, tool calls through the gateway, fairness test (`bench/fairness.py`, results in `bench/results-2026-11-12.md`).
 - [x] Install the LaunchAgents (`bash scripts/install-services.sh`). Verified: both run under launchd with Phase 4 settings, SDK end-to-end passes, gateway restarts itself ~12 s after being killed.
-- [ ] Reboot and check `curl localhost:8080/health` (engine needs ~1 min to load).
+- [x] Reboot and check `curl localhost:8080/health` (engine needs ~1 min to load). Verified 2026-11-12: both LaunchAgents up within ~2 min of boot, `/health` ok, a real chat completion through the gateway works, a bad key gets 401, GPU wired limit still 55 GB.
 
 **Exit:** the tests pass, and an 8+ client load test through the gateway shows fair interleaving across keys.
 
