@@ -193,6 +193,7 @@ clients ──LAN/Tailscale──► gateway.py :8080 ──► engine :8000 (12
 - [x] Gateway: accepts `x-api-key` as well as Bearer; `SERVED_MODEL` rewrites any other model name (Claude Code sends `claude-haiku-…` for background work, which made the engine try to load it → 500). Key `claude-code`. 39 tests.
 - [x] Engine: prefix cache on (`APC_ENABLED=1`, 16384 blocks ≈ 262k tokens, 12 GB RAM, SSD spill in `~/models/apc-cache`). 27k-token turn: 41 s cold → 1.6 s / 0.7 s on the next turns.
 - [x] `scripts/claude-m1.sh` wraps `claude` with the right env. Real runs: read → Edit → Bash → answer in 27 s; over Tailscale OK.
+- [x] vm1: installed as `~/.local/bin/claude-m1` (on the login-shell PATH), key in `~/.config/m1model/claude-code.key` (mode 600). Test session fixed and ran a file in 58 s (cold cache). Update with `scp scripts/claude-m1.sh vm1@vm1:.local/bin/claude-m1`.
 - [ ] Watch: Claude Code still reports a 1M context for unknown models; the wrapper sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW=160000`. The model once claimed an edit it wasn't allowed to make.
 
 ## Phase 8 (optional): Extras
