@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "defaultMode": "acceptEdits",
+    "allow": [
+      "Bash(python3:*)", "Bash(python:*)", "Bash(pytest:*)", "Bash(pip:*)", "Bash(pip3:*)",
+      "Bash(node:*)", "Bash(npm:*)", "Bash(npx:*)", "Bash(dart:*)", "Bash(flutter:*)", "Bash(dotnet:*)",
+      "Bash(make:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(wc:*)",
+      "Bash(grep:*)", "Bash(rg:*)", "Bash(find:*)", "Bash(tree:*)", "Bash(diff:*)", "Bash(sort:*)",
+      "Bash(echo:*)", "Bash(pwd)", "Bash(mkdir:*)", "Bash(touch:*)", "Bash(cp:*)", "Bash(mv:*)", "Bash(sed:*)",
+      "Read", "Glob", "Grep", "Edit", "Write", "TodoWrite", "Task"
+    ],
+    "deny": [
+      "WebFetch", "WebSearch",
+      "Read(~/.ssh/**)", "Read(~/.config/**)", "Read(~/.claude/**)", "Read(~/.aws/**)", "Read(~/.gnupg/**)",
+      "Bash(curl:*)", "Bash(wget:*)", "Bash(ssh:*)", "Bash(scp:*)", "Bash(rm -rf:*)", "Bash(sudo:*)", "Bash(git push:*)"
+    ]
+  }
+}
