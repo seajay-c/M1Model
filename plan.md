@@ -201,7 +201,7 @@ clients ──LAN/Tailscale──► gateway.py :8080 ──► engine :8000 (12
 
 - [ ] A second "quality" model, Qwen3.8-27B 4-bit, routed by the `model` field. Check the memory budget first (§1.4); if both models can't stay loaded, use oMLX LRU.
 - [x] ~~Speculative decoding (MTP) for coding-heavy clients.~~ Benchmarked 2026-11-13 (`bench/spec.py`, `bench/results-2026-11-13.md`): the MTP drafter is break-even on code with 1 stream and up to 2.3× slower with 4 streams or on prose; DFlash2 doesn't load. Left off. Re-test on a new mlx-vlm.
-- [ ] A quarterly review of new models and engines, set up as a scheduled check.
+- [x] Quarterly review of new models and engines: cloud routine `trig_01XCK2ETz61XHCTYgci5AjBi` (https://claude.ai/code/routines/trig_01XCK2ETz61XHCTYgci5AjBi), 16:00 UTC (09:00 Phoenix) on the 1st of Feb/May/Aug/Nov, Sonnet 5.5, no connectors. Reads this repo from GitHub (so push before then), researches the web, and opens a PR adding `reviews/YYYY-QN.md`. First run 2027-02-01.
 
 ---
 
