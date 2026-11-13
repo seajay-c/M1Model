@@ -15,6 +15,7 @@ aggregate tok/s, TTFT, and keeps the outputs.
 import argparse, json, random, threading, time, urllib.request
 
 M = "mlx-community/Qwen3.6-35B-A3B-4bit"
+MODEL = M  # set by --model
 CODE = ("Write a complete Python module implementing an LRU cache class with get, put, delete, "
         "resize and a thread-safe wrapper, with type hints, docstrings and pytest tests. Code only.")
 PROSE = "Write a reflective essay about how lighthouses changed coastal towns. No headings."
@@ -32,7 +33,7 @@ def long_prompt(seed):
 
 
 def run_one(url, prompt, tokens, out):
-    body = {"model": M, "stream": True, "max_tokens": tokens, "temperature": 0,
+    body = {"model": MODEL, "stream": True, "max_tokens": tokens, "temperature": 0,
             "messages": [{"role": "user", "content": prompt}]}
     req = urllib.request.Request(url + "/v1/chat/completions", json.dumps(body).encode(),
                                  {"Content-Type": "application/json"})
@@ -71,7 +72,10 @@ def main():
     ap.add_argument("--label", required=True)
     ap.add_argument("--tokens", type=int, default=500)
     ap.add_argument("--out")
+    ap.add_argument("--model", default=M, help="model the test engine serves (the engine loads any name it is sent)")
     a = ap.parse_args()
+    global MODEL
+    MODEL = a.model
     # warm-up (first request compiles kernels)
     level(a.url, ["Say OK."], 8)
     res = {"label": a.label, "runs": {}}
