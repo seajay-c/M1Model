@@ -176,9 +176,8 @@ clients ──LAN/Tailscale──► gateway.py :8080 ──► engine :8000 (12
 - [ ] Expose port 8080 on the LAN or Tailscale only. Never expose engine port 8000.
 - [ ] Issue one API key per client. Done so far: `corbin`, `automations`, `omniroute` (2026-11-12).
 - [ ] Register the gateway as a provider in **OmniRoute** (Docker on Unraid `Plutus`, dashboard `:20128`), so apps behind OmniRoute (PlutusBot first) can use the M1 and fail over to the cloud:
-  - [x] Gateway key `omniroute` created; Unraid → `http://12.0.0.68:8080/v1/models` works with it (LAN, since Unraid isn't on Tailscale).
-  - [ ] Dashboard: Providers → add an OpenAI-compatible node, base URL `http://12.0.0.68:8080/v1`, the `omniroute` key, import models, max concurrent 3 (= per-key cap, so overflow fails over instead of queueing).
-  - [ ] Reserve `12.0.0.68` for the M1 in the router's DHCP (it's on Wi-Fi), or switch to the Tailscale IP once Unraid joins the tailnet.
+  - [x] Gateway key `omniroute` created. Unraid (`plutus`, 100.68.114.6) is on Tailscale: host and the OmniRoute container both reach `http://100.67.98.112:8080` (200). MagicDNS names don't resolve inside the container, so use the IP.
+  - [ ] Dashboard: Providers → add an OpenAI-compatible node, base URL `http://100.67.98.112:8080/v1`, the `omniroute` key, import models, max concurrent 3 (= per-key cap, so overflow fails over instead of queueing).
   - [ ] Test a chat + a tool call through OmniRoute; check whether OmniRoute passes `server_tools` and `enable_thinking` through (unknown fields may be stripped).
   - [ ] Point PlutusBot's cheap calls (Main Bot routing, Kometa specs, daily reports) at the M1 model in OmniRoute.
 - [ ] Write `README.md` covering:
@@ -245,4 +244,4 @@ M1Model/
 | 2026-11-12 | GLOBAL_CONCURRENCY = 4 (engine decode 4, prompt 2). 4→8 streams adds only 7% throughput while per-stream speed halves | Phase 4; `bench/results-2026-11-12.md` |
 | 2026-11-12 | Long prompts (>~8k tokens): one at a time in the gateway. A 32K prompt slows other streams ~5× for ~1 min | Phase 4; implement in Phase 5 |
 | 2026-11-12 | Gateway on :8080, keys `corbin` and `automations` in `~/.config/m1model/gateway.env` (mode 600, not in git). Per-key 3, long-prompt lane 1, queue timeout 900 s, upstream timeout 1800 s | Phase 5; 11 pytest tests + fairness test pass |
-| 2026-11-12 | `hosts.conf` uses Tailscale IPs (m1max, vm1); unraid stays on LAN until it joins the tailnet | rsync smoke test passes both |
+| 2026-11-12 | `hosts.conf` uses Tailscale IPs for m1max, vm1 and unraid (`plutus`, 100.68.114.6) | rsync smoke test passes |
