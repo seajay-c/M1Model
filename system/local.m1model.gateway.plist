@@ -19,7 +19,7 @@
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>30</integer>
   <key>SoftResourceLimits</key><dict><key>NumberOfFiles</key><integer>8192</integer></dict>
-  <key>StandardOutPath</key><string>/Users/m1max/logs/gateway.log</string>
-  <key>StandardErrorPath</key><string>/Users/m1max/logs/gateway.log</string>
+  <key>StandardOutPath</key><string>/Users/m1max/Library/Logs/llm/gateway.log</string>
+  <key>StandardErrorPath</key><string>/Users/m1max/Library/Logs/llm/gateway.log</string>
 </dict>
 </plist>
