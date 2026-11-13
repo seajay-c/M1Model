@@ -106,25 +106,28 @@ clients ──LAN/Tailscale──► gateway.py :8080 ──► engine :8000 (12
 
 ## Phase 5: Queue gateway (§4)
 
-- [ ] Move `gateway.py` out of `research.md` into `gateway/gateway.py`. Add `requirements.txt` (fastapi, uvicorn, httpx).
-- [ ] Configure it through environment variables (an `.env.example` in git, the real `.env` git-ignored):
+- [x] Move `gateway.py` out of `research.md` into `gateway/gateway.py`. Add `requirements.txt` (fastapi, uvicorn, httpx).
+- [x] Configure it through environment variables (an `.env.example` in git, the real `.env` git-ignored):
   - `UPSTREAM`
   - `GATEWAY_KEYS`
   - `GLOBAL_CONCURRENCY`
   - `PER_KEY_CONCURRENCY`
   - `MAX_QUEUE`
   - the timeouts
-- [ ] Tests (pytest with a fake upstream):
-  - [ ] Requests beyond `GLOBAL_CONCURRENCY` wait in line and then complete.
-  - [ ] A single key is capped at `PER_KEY_CONCURRENCY` while other keys still get through.
-  - [ ] A full queue returns 503 with `Retry-After`.
-  - [ ] A request that waits past the queue timeout gets a 503.
-  - [ ] A client disconnecting mid-stream frees its slot.
-  - [ ] A client disconnecting while queued frees its place.
-  - [ ] A bad or missing key returns 401.
-  - [ ] An upstream outage returns 502.
-- [ ] Test end to end against the real engine with OpenAI SDK clients.
+- [x] Tests (pytest with a fake upstream):
+  - [x] Requests beyond `GLOBAL_CONCURRENCY` wait in line and then complete.
+  - [x] A single key is capped at `PER_KEY_CONCURRENCY` while other keys still get through.
+  - [x] A full queue returns 503 with `Retry-After`.
+  - [x] A request that waits past the queue timeout gets a 503.
+  - [x] A client disconnecting mid-stream frees its slot.
+  - [x] A client disconnecting while queued frees its place.
+  - [x] A bad or missing key returns 401.
+  - [x] An upstream outage returns 502.
+- [x] Test end to end against the real engine with OpenAI SDK clients.
 - [ ] Optional: per-key request logs, a `model` routing map for a second model, and Prometheus metrics.
+
+- [x] Also done: long-prompt lane (`LONG_PROMPT_TOKENS=8000`, one at a time), disconnect detection while queued, `/status` per-key counts, OpenAI SDK test over Tailscale and from vm1, tool calls through the gateway, fairness test (`bench/fairness.py`, results in `bench/results-2026-11-12.md`).
+- [ ] Install the LaunchAgents so engine + gateway survive reboots: `bash scripts/install-services.sh`, then reboot and check `curl localhost:8080/health`.
 
 **Exit:** the tests pass, and an 8+ client load test through the gateway shows fair interleaving across keys.
 
@@ -233,4 +236,5 @@ M1Model/
 | 2026-11-12 | Hardware: MacBook Pro 16" (MacBookPro18,2), M1 Max 10-core, 64 GB, 926 GB SSD (881 GB free). macOS 27.2.1. FileVault off. On AC. Currently on Wi-Fi (en0) | Phase 0 inventory; macOS ≥15 requirement met |
 | 2026-11-12 | GLOBAL_CONCURRENCY = 4 (engine decode 4, prompt 2). 4→8 streams adds only 7% throughput while per-stream speed halves | Phase 4; `bench/results-2026-11-12.md` |
 | 2026-11-12 | Long prompts (>~8k tokens): one at a time in the gateway. A 32K prompt slows other streams ~5× for ~1 min | Phase 4; implement in Phase 5 |
+| 2026-11-12 | Gateway on :8080, keys `owner` and `automations` in `~/.config/m1model/gateway.env` (mode 600, not in git). Per-key 3, long-prompt lane 1, queue timeout 900 s, upstream timeout 1800 s | Phase 5; 11 pytest tests + fairness test pass |
 | 2026-11-12 | `hosts.conf` uses Tailscale IPs (m1max, vm1); unraid stays on LAN until it joins the tailnet | rsync smoke test passes both |
