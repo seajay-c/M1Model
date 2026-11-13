@@ -221,6 +221,15 @@ async def test_unknown_model_names_are_rewritten(make_gw, fake):
     assert gw.gw.stats["model_rewrites"] == 1
 
 
+async def test_unsupported_reasoning_effort_is_mapped(make_gw, fake):
+    gw = make_gw()
+    for e in ["high", "minimal", "medium", "max"]:
+        await post(gw, {**body(), "reasoning_effort": e})
+    await post(gw, body())
+    sent = [b.get("reasoning_effort") for b in fake.st["bodies"]]
+    assert sent == ["xhigh", "low", "medium", "xhigh", None]
+
+
 async def test_anthropic_messages_path_is_proxied(make_gw, fake):
     gw = make_gw()
     async with httpx.AsyncClient(base_url=gw.url, timeout=10) as c:

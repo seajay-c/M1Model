@@ -51,6 +51,9 @@ Anthropic Messages API (`/v1/messages`) works too, which is how Claude Code conn
 **Claude Code** on the M1: run `scripts/claude-m1.sh` in place of `claude` (all arguments pass through).
 On another tailnet machine, copy the script over and put the `claude-code` key in
 `~/.config/m1model/claude-code.key` (mode 600). vm1 already has it as `claude-m1`.
+`claude-m1 --omniroute` (or `M1_VIA=omniroute`) sends the same model through OmniRoute instead, with an OmniRoute key in
+`~/.config/m1model/omniroute-claude.key` (falls back to `omniroute-test.key`). OmniRoute translates to
+`/v1/chat/completions` and sets `reasoning_effort`, which turns thinking on, so turns are slower than direct.
 Check its work: this is a 27B local model, not Opus. It's slow on big prompts (see Limits), so long Claude Code sessions take a while per turn until the prompt cache warms up.
 
 ## Limits

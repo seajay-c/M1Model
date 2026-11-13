@@ -1,26 +1,52 @@
 #!/usr/bin/env bash
-# Run Claude Code against the M1 gateway (local Qwen3.8-27B) instead of Anthropic.
-# Works from any machine on the tailnet. All arguments pass through to `claude`.
+# Run Claude Code against the M1 (local Qwen3.8-27B) instead of Anthropic.
+# Works from any machine on the tailnet. All other arguments pass through to `claude`.
 #
-#   scripts/claude-m1.sh                 # interactive
+#   scripts/claude-m1.sh                 # interactive, straight to the M1 gateway
+#   scripts/claude-m1.sh --omniroute     # same model, routed through OmniRoute on Unraid
 #   scripts/claude-m1.sh -p "fix the bug in calc.py" --permission-mode acceptEdits
 #
-# Key: $M1_CLAUDE_KEY, else ~/.config/m1model/claude-code.key, else the claude-code entry in
-# ~/.config/m1model/gateway.env (only exists on the M1 itself).
+# Route can also be set with M1_VIA=omniroute.
+#
+# Keys:
+#   direct:    $M1_CLAUDE_KEY, else ~/.config/m1model/claude-code.key, else the claude-code entry in
+#              ~/.config/m1model/gateway.env (only exists on the M1 itself).
+#   omniroute: $OMNIROUTE_KEY, else ~/.config/m1model/omniroute-claude.key,
+#              else ~/.config/m1model/omniroute-test.key.
 set -euo pipefail
 
-M1_URL="${M1_URL:-http://m1max:8080}"     # Tailscale IP; on the M1 itself use http://127.0.0.1:8080
-MODEL="${M1_MODEL:-mlx-community/Qwen3.8-27B-4bit}"
+via="${M1_VIA:-direct}"
+if [[ "${1:-}" == "--omniroute" ]]; then via=omniroute; shift; fi
 
-key="${M1_CLAUDE_KEY:-}"
-[[ -z "$key" && -f "$HOME/.config/m1model/claude-code.key" ]] && key="$(<"$HOME/.config/m1model/claude-code.key")"
-[[ -z "$key" && -f "$HOME/.config/m1model/gateway.env" ]] && \
-  key="$(grep -oE 'claude-code:[^,"]+' "$HOME/.config/m1model/gateway.env" | cut -d: -f2 || true)"
-[[ -n "$key" ]] || { echo "no gateway key: set M1_CLAUDE_KEY or write ~/.config/m1model/claude-code.key" >&2; exit 1; }
+cfg="$HOME/.config/m1model"
+key=""
+
+case "$via" in
+  direct)
+    URL="${M1_URL:-http://m1max:8080}"     # Tailscale IP; on the M1 itself use http://127.0.0.1:8080
+    MODEL="${M1_MODEL:-mlx-community/Qwen3.8-27B-4bit}"
+    key="${M1_CLAUDE_KEY:-}"
+    [[ -z "$key" && -f "$cfg/claude-code.key" ]] && key="$(<"$cfg/claude-code.key")"
+    [[ -z "$key" && -f "$cfg/gateway.env" ]] && \
+      key="$(grep -oE 'claude-code:[^,"]+' "$cfg/gateway.env" | cut -d: -f2 || true)"
+    ;;
+  omniroute)
+    URL="${OMNIROUTE_URL:-http://plutus:20128}"   # Unraid (plutus) on Tailscale
+    # OmniRoute knows the M1 by its old synced name; the gateway rewrites it to the 27B.
+    # Use the m1/ prefix: other providers also expose Qwen models.
+    MODEL="${M1_MODEL:-m1/mlx-community/Qwen3.6-35B-A3B-4bit}"
+    key="${OMNIROUTE_KEY:-}"
+    for f in "$cfg/omniroute-claude.key" "$cfg/omniroute-test.key"; do
+      [[ -z "$key" && -f "$f" ]] && key="$(<"$f")"
+    done
+    ;;
+  *) echo "unknown route '$via' (use direct or omniroute)" >&2; exit 1 ;;
+esac
+[[ -n "$key" ]] || { echo "no key for route '$via' (see header of $0)" >&2; exit 1; }
 
 # An Anthropic key in the environment would win over the token below.
 unset ANTHROPIC_API_KEY
-export ANTHROPIC_BASE_URL="$M1_URL"
+export ANTHROPIC_BASE_URL="$URL"
 export ANTHROPIC_AUTH_TOKEN="$key"
 # Every model slot points at the one local model (the gateway also rewrites stray names).
 export ANTHROPIC_MODEL="$MODEL"
