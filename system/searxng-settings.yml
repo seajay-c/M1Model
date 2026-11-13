@@ -1,0 +1,31 @@
+# SearXNG settings for the gateway's web_search tool (plan.md Phase 5b, research.md §7.5).
+# install-searxng.sh copies this to ~/.config/m1model/searxng/settings.yml and fills in
+# secret_key there; the copy with the secret is never committed.
+use_default_settings: true
+
+general:
+  instance_name: "m1model-search"
+  enable_metrics: false
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  # json is required for API use; without it /search?format=json returns 403
+  formats:
+    - html
+    - json
+
+server:
+  bind_address: "127.0.0.1"
+  port: 8888
+  secret_key: "__SECRET__"
+  limiter: false          # local-only, the gateway is the only client
+  image_proxy: false
+  method: "GET"
+
+ui:
+  static_use_hash: true
+
+outgoing:
+  request_timeout: 4.0
+  max_request_timeout: 8.0
