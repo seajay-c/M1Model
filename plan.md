@@ -62,10 +62,10 @@ clients ──LAN/Tailscale──► gateway.py :8080 ──► engine :8000 (12
 
 ## Phase 2: Unlock GPU memory (§3.1)
 
-- [ ] Test the setting: `sudo sysctl iogpu.wired_limit_mb=56320`, then read it back with `sysctl iogpu.wired_limit_mb`.
-- [ ] Install the LaunchDaemon `local.iogpu.wiredlimit.plist` so the setting is reapplied at boot.
-- [ ] Reboot and confirm the value stuck.
-- [ ] Keep it in this repo as `system/local.iogpu.wiredlimit.plist`.
+- [x] Test the setting: `sudo sysctl iogpu.wired_limit_mb=56320`, then read it back with `sysctl iogpu.wired_limit_mb`.
+- [x] Install the LaunchDaemon `local.iogpu.wiredlimit.plist` so the setting is reapplied at boot.
+- [x] Reboot and confirm the value stuck.
+- [x] Keep it in this repo as `system/local.iogpu.wiredlimit.plist`.
 
 **Exit:** 55 GB is the GPU limit after every boot.
 
@@ -223,6 +223,7 @@ M1Model/
 | 2026-11-12 | Exposure: LAN + Tailscale (Tailscale is a hard dependency; run as a headless LaunchDaemon) | Phase 0 |
 | 2026-11-12 | Lid: open with display off preferred for multi-day loads (better cooling); closed only with `pmset disablesleep 1` | Phase 0; thermal throttling risk on long runs |
 | 2026-11-12 | Phase 1 applied (`scripts/phase1-harden.sh`) and verified after reboot: auto-login, no sleep, High Power Mode, Spotlight off, firewall on, Tailscale `m1max` = m1max | Idle baseline memory still to measure once settled (1 min after boot: ~8 GB active+wired, load still high) |
+| 2026-11-12 | Phase 2 applied (`scripts/phase2-gpu-limit.sh`, `system/local.iogpu.wiredlimit.plist`) and verified after reboot: `iogpu.wired_limit_mb=56320` (55 GB) | LaunchDaemon ran at boot, exit 0 |
 | | Vision path A, B or C | _fill in Phase 5b_ |
 | 2026-11-12 | Hardware: MacBook Pro 16" (MacBookPro18,2), M1 Max 10-core, 64 GB, 926 GB SSD (881 GB free). macOS 27.2.1. FileVault off. On AC. Currently on Wi-Fi (en0) | Phase 0 inventory; macOS ≥15 requirement met |
 | | GLOBAL_CONCURRENCY | _fill in Phase 4_ |

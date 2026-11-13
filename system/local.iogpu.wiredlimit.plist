@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Raise the GPU wired-memory limit to 55 GB at every boot (plan.md Phase 2, research §3.1). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.iogpu.wiredlimit</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/sbin/sysctl</string>
+    <string>iogpu.wired_limit_mb=56320</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>StandardErrorPath</key><string>/var/log/local.iogpu.wiredlimit.log</string>
+</dict>
+</plist>
