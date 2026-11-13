@@ -174,7 +174,13 @@ clients ──LAN/Tailscale──► gateway.py :8080 ──► engine :8000 (12
 ## Phase 7: Client access and docs
 
 - [ ] Expose port 8080 on the LAN or Tailscale only. Never expose engine port 8000.
-- [ ] Issue one API key per client.
+- [ ] Issue one API key per client. Done so far: `owner`, `automations`, `omniroute` (2026-11-12).
+- [ ] Register the gateway as a provider in **OmniRoute** (Docker on Unraid `Plutus`, dashboard `:20128`), so apps behind OmniRoute (PlutusBot first) can use the M1 and fail over to the cloud:
+  - [x] Gateway key `omniroute` created; Unraid → `http://m1max.local:8080/v1/models` works with it (LAN, since Unraid isn't on Tailscale).
+  - [ ] Dashboard: Providers → add an OpenAI-compatible node, base URL `http://m1max.local:8080/v1`, the `omniroute` key, import models, max concurrent 3 (= per-key cap, so overflow fails over instead of queueing).
+  - [ ] Reserve `m1max.local` for the M1 in the router's DHCP (it's on Wi-Fi), or switch to the Tailscale IP once Unraid joins the tailnet.
+  - [ ] Test a chat + a tool call through OmniRoute; check whether OmniRoute passes `server_tools` and `enable_thinking` through (unknown fields may be stripped).
+  - [ ] Point PlutusBot's cheap calls (Main Bot routing, Kometa specs, daily reports) at the M1 model in OmniRoute.
 - [ ] Write `README.md` covering:
   - the endpoint and model name;
   - an OpenAI SDK snippet;
