@@ -200,7 +200,7 @@ clients ──LAN/Tailscale──► gateway.py :8080 ──► engine :8000 (12
 ## Phase 8 (optional): Extras
 
 - [ ] A second "quality" model, Qwen3.8-27B 4-bit, routed by the `model` field. Check the memory budget first (§1.4); if both models can't stay loaded, use oMLX LRU.
-- [ ] Speculative decoding (MTP) for coding-heavy clients. Benchmark it first, because it's slower on long context.
+- [x] ~~Speculative decoding (MTP) for coding-heavy clients.~~ Benchmarked 2026-11-13 (`bench/spec.py`, `bench/results-2026-11-13.md`): the MTP drafter is break-even on code with 1 stream and up to 2.3× slower with 4 streams or on prose; DFlash2 doesn't load. Left off. Re-test on a new mlx-vlm.
 - [ ] A quarterly review of new models and engines, set up as a scheduled check.
 
 ---
@@ -255,4 +255,5 @@ M1Model/
 | 2026-11-12 | GLOBAL_CONCURRENCY = 4 (engine decode 4, prompt 2). 4→8 streams adds only 7% throughput while per-stream speed halves | Phase 4; `bench/results-2026-11-12.md` |
 | 2026-11-12 | Long prompts (>~8k tokens): one at a time in the gateway. A 32K prompt slows other streams ~5× for ~1 min | Phase 4; implement in Phase 5 |
 | 2026-11-12 | Gateway on :8080, keys `owner` and `automations` in `~/.config/m1model/gateway.env` (mode 600, not in git). Per-key 3, long-prompt lane 1, queue timeout 900 s, upstream timeout 1800 s | Phase 5; 11 pytest tests + fairness test pass |
+| 2026-11-13 | No speculative decoding: MTP drafter never beats plain decoding on this MoE (break-even code ×1, 1.3–2.3× slower at 4 streams/prose); DFlash2 incompatible | Phase 8; `bench/results-2026-11-13.md` |
 | 2026-11-12 | `hosts.conf` uses Tailscale IPs for m1max, vm1 and unraid (`plutus`, plutus) | rsync smoke test passes |
