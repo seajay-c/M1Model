@@ -71,6 +71,14 @@ def create_fake() -> FastAPI:
                 leave(tag, ok)
         return StreamingResponse(gen(), media_type="text/event-stream")
 
+    @app.post("/v1/messages")
+    async def messages(request: Request):
+        b = await request.json()
+        st["bodies"].append(b)
+        return JSONResponse({"type": "message", "role": "assistant", "model": b.get("model"),
+                             "content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn",
+                             "usage": {"input_tokens": 1, "output_tokens": 1}})
+
     @app.get("/search")
     async def search(q: str, format: str = "html"):
         st["searches"].append(q)
