@@ -178,19 +178,15 @@ clients ──LAN/Tailscale──► gateway.py :8080 ──► engine :8000 (12
 
 ## Phase 7: Client access and docs
 
-- [ ] Expose port 8080 on the LAN or Tailscale only. Never expose engine port 8000.
-- [ ] Issue one API key per client. Done so far: `corbin`, `automations`, `omniroute` (2026-11-12).
-- [ ] Register the gateway as a provider in **OmniRoute** (Docker on Unraid `Plutus`, dashboard `:20128`), so apps behind OmniRoute (PlutusBot first) can use the M1 and fail over to the cloud:
+- [x] Expose port 8080 on the LAN or Tailscale only. Never expose engine port 8000. Verified 2026-11-13: gateway on `*:8080`, engine on `127.0.0.1:8000` only (not reachable via the LAN IP). Behind NAT (home LAN is `12.0.0.0/24` by choice; public IP differs). macOS firewall on, stealth mode on.
+- [x] Issue one API key per client: `corbin`, `automations`, `omniroute`, `claude-code`, `health`. New ones: `scripts/add-key.sh <name>` (adds the key, restarts the gateway once idle, prints the key once; tested end to end with a throwaway key).
+- [x] Register the gateway as a provider in **OmniRoute** (Docker on Unraid `Plutus`, dashboard `:20128`), so apps behind OmniRoute (PlutusBot first) can use the M1 and fail over to the cloud:
   - [x] Gateway key `omniroute` created. Unraid (`plutus`, 100.68.114.6) is on Tailscale: host and the OmniRoute container both reach `http://100.67.98.112:8080` (200). MagicDNS names don't resolve inside the container, so use the IP.
   - [x] Added via the management API (2026-11-12): node `openai-compatible-chat-m1max` (prefix `m1`, base URL `http://100.67.98.112:8080/v1`), connection `m1max` with the `omniroute` key, active, max concurrent 3 (= per-key cap, so overflow fails over instead of queueing). Model synced: `mlx-community/Qwen3.6-35B-A3B-4bit`. Connection test OK (55 ms); OmniRoute test message → "2" in ~1 s, seen in the gateway log from 100.68.114.6.
   - [x] Through OmniRoute `/v1` (test key `m1-test`, model **`m1/mlx-community/Qwen3.6-35B-A3B-4bit`**): chat 0.8 s, tool call 1.2 s, `enable_thinking` passes through, `server_tools` request field passes through (agent loop ran), but OmniRoute strips the `server_tools` trace field from the response. Careful: other providers also expose Qwen3.6 models (`openrouter/...`, `groq/...`); use the `m1/` name.
   - [x] PlutusBot switched (2026-11-12): `ANTHROPIC_MODEL=m1/mlx-community/Qwen3.6-35B-A3B-4bit` in `/mnt/user/appdata/plutusbot/.env` (backup `.env.bak-20261112-m1`), container recreated with `--no-build`. Main Bot routing and the regular module bots use the M1; `ANTHROPIC_STRONG_MODEL` is unset, so system-changing bots stay on `openrouter/anthropic/claude-opus-5.5`. Verified with PlutusBot's own `ClaudeReasoner` in the container (dummy tool): correct tool call in 1.9 s via OmniRoute → gateway.
-  - [ ] Watch real Telegram use for a few days. Seen in the test: after a tool result the model's closing text can read like leftover reasoning (“OK, I should check…”). Main Bot delegations return the module bot's reply verbatim, so this mostly matters for module bots. Revert: restore the backup `.env` and `docker compose --env-file /mnt/user/appdata/plutusbot/.env up -d --no-build` in `plutusbot-src`.
-- [ ] Write `README.md` covering:
-  - the endpoint and model name;
-  - an OpenAI SDK snippet;
-  - limits (concurrency, context, timeouts);
-  - how to restart the stack and read logs.
+  - [ ] Watch real Telegram use for a few days. 2026-11-13: 27 requests from Unraid via OmniRoute, all 200; no errors in the PlutusBot log over 20 h. Seen in the test: after a tool result the model's closing text can read like leftover reasoning (“OK, I should check…”). Main Bot delegations return the module bot's reply verbatim, so this mostly matters for module bots. Revert: restore the backup `.env` and `docker compose --env-file /mnt/user/appdata/plutusbot/.env up -d --no-build` in `plutusbot-src`.
+- [x] `README.md`: endpoints (Tailscale, LAN, OmniRoute), model name, auth, OpenAI SDK + curl, thinking/vision/agent mode, Claude Code, limits, errors, operations (status, restart, logs, keys). Snippets checked against the live server 2026-11-13.
 
 ### Claude Code on the M1 (2026-11-12)
 
