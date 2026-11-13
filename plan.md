@@ -186,6 +186,14 @@ clients ──LAN/Tailscale──► gateway.py :8080 ──► engine :8000 (12
   - limits (concurrency, context, timeouts);
   - how to restart the stack and read logs.
 
+### Claude Code on the M1 (2026-11-12)
+
+- [x] The engine (mlx-vlm) serves Anthropic `/v1/messages` + `count_tokens` natively; the gateway proxies it. No OmniRoute or translation layer needed.
+- [x] Gateway: accepts `x-api-key` as well as Bearer; `SERVED_MODEL` rewrites any other model name (Claude Code sends `claude-haiku-…` for background work, which made the engine try to load it → 500). Key `claude-code`. 39 tests.
+- [x] Engine: prefix cache on (`APC_ENABLED=1`, 16384 blocks ≈ 262k tokens, 12 GB RAM, SSD spill in `~/models/apc-cache`). 27k-token turn: 41 s cold → 1.6 s / 0.7 s on the next turns.
+- [x] `scripts/claude-m1.sh` wraps `claude` with the right env. Real runs: read → Edit → Bash → answer in 27 s; over Tailscale OK.
+- [ ] Watch: Claude Code still reports a 1M context for unknown models; the wrapper sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW=160000`. The model once claimed an edit it wasn't allowed to make.
+
 ## Phase 8 (optional): Extras
 
 - [ ] A second "quality" model, Qwen3.8-27B 4-bit, routed by the `model` field. Check the memory budget first (§1.4); if both models can't stay loaded, use oMLX LRU.

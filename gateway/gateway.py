@@ -45,6 +45,9 @@ class Config:
     queue_timeout_s: float = 900       # a 32K prompt alone takes ~55 s to first token
     request_timeout_s: float = 1800    # upstream read timeout (non-streaming waits for the whole answer)
     disconnect_poll_s: float = 0.25
+    # Single-model server: any other model name (e.g. Claude Code's "claude-haiku-...") is
+    # rewritten to this, so the engine never tries to load a model it doesn't have. "" = off.
+    served_model: str = ""
     agent: AgentConfig = field(default_factory=AgentConfig)
 
     @classmethod
@@ -62,6 +65,7 @@ class Config:
             max_queue=int(_env("MAX_QUEUE", "64")),
             queue_timeout_s=float(_env("QUEUE_TIMEOUT_S", "900")),
             request_timeout_s=float(_env("REQUEST_TIMEOUT_S", "1800")),
+            served_model=_env("SERVED_MODEL", ""),
             agent=AgentConfig(
                 searxng_url=_env("SEARXNG_URL", AgentConfig.searxng_url),
                 max_steps=int(_env("AGENT_MAX_STEPS", "6")),
@@ -110,7 +114,9 @@ class Gateway:
     def auth(self, request: Request) -> str:
         if not self.cfg.keys:
             return "anonymous"
-        token = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+        # OpenAI SDKs send "Authorization: Bearer"; Anthropic SDKs / Claude Code send "x-api-key".
+        token = (request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+                 or request.headers.get("x-api-key", "").strip())
         if token not in self.cfg.keys:
             raise HTTPException(401, "invalid API key")
         return self.cfg.keys[token]
@@ -219,6 +225,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 parsed = {}
         except ValueError:
             parsed = {}
+        if (gw.cfg.served_model and isinstance(parsed.get("model"), str)
+                and parsed["model"] != gw.cfg.served_model):
+            gw.stats["model_rewrites"] = gw.stats.get("model_rewrites", 0) + 1
+            parsed["model"] = gw.cfg.served_model
+            body = json.dumps(parsed).encode()
         wants_stream = bool(parsed.get("stream"))
         if path == "chat/completions" and "server_tools" in parsed:
             return await agent_request(parsed, user, request, wants_stream)

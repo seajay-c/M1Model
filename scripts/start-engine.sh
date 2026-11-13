@@ -18,6 +18,13 @@ VENV_BIN="$(brew --prefix vllm-metal)/libexec/bin"   # mlx-lm ships inside the v
 
 case "$ENGINE" in
   vlm)
+    # Automatic prefix cache: agents (Claude Code, tool loops) resend a long, mostly identical
+    # prompt every turn; without it a 27k-token turn re-prefills in ~41 s. Blocks are 16 tokens.
+    export APC_ENABLED="${APC_ENABLED:-1}"
+    export APC_NUM_BLOCKS="${APC_NUM_BLOCKS:-16384}"          # ~262k tokens in memory
+    export APC_MEMORY_MAX_GB="${APC_MEMORY_MAX_GB:-12}"
+    export APC_DISK_PATH="${APC_DISK_PATH:-$HOME/models/apc-cache}"   # SSD spill, survives restarts
+    export APC_DISK_MAX_GB="${APC_DISK_MAX_GB:-60}"
     exec "$VENV_BIN/mlx_vlm.server" --model "$MODEL" \
       --host "$HOST" --port "$PORT" \
       --max-num-seqs "$MAX_SEQS" \

@@ -203,3 +203,27 @@ async def test_models_and_status(make_gw):
         assert (await c.get("/v1/models")).json()["data"][0]["id"] == "fake-model"
         s = (await c.get("/status")).json()
         assert s["global_limit"] == 4 and s["active"] == 0
+
+
+async def test_x_api_key_header_is_accepted(make_gw):
+    gw = make_gw()
+    async with httpx.AsyncClient(base_url=gw.url, timeout=10) as c:
+        ok = await c.post("/v1/chat/completions", json=body(), headers={"x-api-key": KEY_A})
+        bad = await c.post("/v1/chat/completions", json=body(), headers={"x-api-key": "nope"})
+    assert ok.status_code == 200 and bad.status_code == 401
+
+
+async def test_unknown_model_names_are_rewritten(make_gw, fake):
+    gw = make_gw(served_model="served-model")
+    await post(gw, {**body(), "model": "claude-haiku-4-5"})
+    await post(gw, {**body(), "model": "served-model"})
+    assert [b["model"] for b in fake.st["bodies"]] == ["served-model", "served-model"]
+    assert gw.gw.stats["model_rewrites"] == 1
+
+
+async def test_anthropic_messages_path_is_proxied(make_gw, fake):
+    gw = make_gw()
+    async with httpx.AsyncClient(base_url=gw.url, timeout=10) as c:
+        r = await c.post("/v1/messages?beta=true", json={"model": "m", "max_tokens": 5,
+                         "messages": [{"role": "user", "content": "hi"}]}, headers={"x-api-key": KEY_A})
+    assert r.status_code == 200 and r.json()["type"] == "message"
