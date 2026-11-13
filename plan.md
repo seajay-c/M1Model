@@ -170,7 +170,7 @@ clients ──LAN/Tailscale──► gateway.py :8080 ──► engine :8000 (12
   - Uses its own gateway key, `health`.
   - Tested 2026-11-13: engine frozen with `SIGSTOP` → restarted on the 5th miss, serving again 291 s after the freeze; chat through the gateway works after.
 - [x] Weekly reboot: `scripts/weekly-reboot.sh` via root LaunchDaemon `system/local.m1model.weeklyreboot.plist`, Sundays 04:30. Reboots only after two idle checks 5 min apart; gives up for the week after 3 h of activity (long agent runs); reboots anyway if the gateway is dead; skips if up < 24 h. Dry runs pass.
-  - [ ] Install it (needs root): `sudo bash scripts/phase6-root.sh`. It copies the script to `/usr/local/libexec/` (root-owned), so root never runs a user-writable file.
+  - [x] Installed 2026-11-13 (`sudo bash scripts/phase6-root.sh`, needs a real terminal for the password). It copies the script to `/usr/local/libexec/` (root-owned), so root never runs a user-writable file.
 - [x] All plists in `system/`; `scripts/install-services.sh` installs the user agents (now waits for `bootout` to finish, which raced with `bootstrap` before), `scripts/phase6-root.sh` the root one.
 - [ ] Exit test: cold power-cycle.
 
