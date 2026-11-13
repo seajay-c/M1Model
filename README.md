@@ -1,0 +1,116 @@
+# M1Model
+
+A local LLM server on a MacBook Pro M1 Max (64 GB): **Qwen3.6-35B-A3B (4-bit)** behind a queueing gateway,
+reachable on the home LAN and over Tailscale. OpenAI- and Anthropic-compatible, with tool calling, vision
+and optional server-side web search. How it was built and why: `plan.md`, `research.md`.
+
+## Endpoint
+
+| | |
+|---|---|
+| Base URL (Tailscale) | `http://m1max:8080/v1` |
+| Base URL (home LAN) | `http://m1max.local:8080/v1` |
+| On the M1 itself | `http://127.0.0.1:8080/v1` |
+| Model | `mlx-community/Qwen3.6-35B-A3B-4bit` (any other name is rewritten to this one) |
+| Through OmniRoute | `http://plutus:20128/v1`, model `m1/mlx-community/Qwen3.6-35B-A3B-4bit`, with an OmniRoute key; falls back to cloud models when the M1 is busy or down |
+| Auth | `Authorization: Bearer <key>` or `x-api-key: <key>`, one key per client |
+
+Not exposed to the internet. Engine port 8000 listens on localhost only; always go through the gateway.
+
+## Using it
+
+OpenAI SDK (Python):
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://m1max:8080/v1", api_key="<your key>")
+r = client.chat.completions.create(
+    model="mlx-community/Qwen3.6-35B-A3B-4bit",
+    messages=[{"role": "user", "content": "Summarise RFC 9110 in two sentences."}],
+)
+print(r.choices[0].message.content)
+```
+
+curl:
+
+```bash
+curl http://m1max:8080/v1/chat/completions \
+  -H "Authorization: Bearer $M1_KEY" -H 'Content-Type: application/json' \
+  -d '{"model":"mlx-community/Qwen3.6-35B-A3B-4bit","messages":[{"role":"user","content":"hi"}]}'
+```
+
+Supported on `/v1/chat/completions`:
+- **Streaming** (`"stream": true`) and **tool calling** (OpenAI `tools`, plain and streaming).
+- **Images**: `image_url` parts (data URLs or http URLs). The main model reads them itself.
+- **Thinking**: off by default; `"enable_thinking": true` turns it on per request, and the reasoning comes back in `message.reasoning`.
+- **Agent mode**: `"server_tools": ["web_search", "fetch_url", "view_image"]` makes the gateway run the tool loop itself (SearXNG search, page fetch, image viewing) and return a final answer with citations. Up to 6 model steps or 600 s. Private and Tailscale addresses can't be fetched. Your own `tools` still work alongside it: if the model calls one, it comes back to you as usual. The response has a `server_tools` field with the steps it took.
+
+Anthropic Messages API (`/v1/messages`) works too, which is how Claude Code connects.
+
+**Claude Code** on the M1: run `scripts/claude-m1.sh` in place of `claude` (all arguments pass through).
+On another tailnet machine, copy the script over and put the `claude-code` key in
+`~/.config/m1model/claude-code.key` (mode 600). vm1 already has it as `claude-m1`.
+Check its work: this is a 3B-active model, not Opus.
+
+## Limits
+
+| | |
+|---|---|
+| Context | 262k tokens. Claude Code compacts at 160k (`claude-m1.sh` sets this). |
+| Concurrency | 4 requests generate at once; 3 per key. Prompts over 8k tokens prefill one at a time. |
+| Queue | 64 waiting requests; past that, `503` with `Retry-After`. |
+| Timeouts | 900 s waiting in the queue, 1800 s per request. |
+| Speed | About 50–70 tok/s for one stream, about 136 tok/s total across 8. Repeated prompt prefixes are cached (RAM + SSD), so agent loops get fast after the first turn. |
+
+Errors: `401` bad or missing key, `503` queue full or queue timeout, `502` engine down.
+
+## Operations (on the M1)
+
+Everything runs as LaunchAgents under the auto-login user and restarts itself if it crashes.
+
+| Job | What |
+|---|---|
+| `local.m1model.engine` | mlx-vlm server on 127.0.0.1:8000 (`scripts/start-engine.sh`); takes about 1 min to load the model |
+| `local.m1model.gateway` | queue gateway on :8080 (`scripts/start-gateway.sh`, settings and keys in `~/.config/m1model/gateway.env`) |
+| `local.m1model.health` | every 60 s: restarts a gateway or engine that stops answering, rotates logs (`scripts/healthcheck.sh`) |
+| `local.m1model.weeklyreboot` | root LaunchDaemon, Sunday 04:30, only once the gateway is idle (`scripts/weekly-reboot.sh`) |
+
+```bash
+# status
+curl -s localhost:8080/health
+curl -s -H "Authorization: Bearer <key>" localhost:8080/status   # active/queued/served per key
+launchctl print gui/$(id -u)/local.m1model.engine | grep -E 'state|pid'
+
+# restart one service
+launchctl kickstart -k gui/$(id -u)/local.m1model.gateway
+launchctl kickstart -k gui/$(id -u)/local.m1model.engine
+
+# reinstall all user services after editing system/*.plist (sudo for the reboot daemon)
+bash scripts/install-services.sh
+sudo bash scripts/phase6-root.sh
+
+# logs: rotated past 20 MB, last 5 kept as .gz
+tail -f ~/Library/Logs/llm/gateway.log     # one line per request, with client IP
+tail -f ~/Library/Logs/llm/engine.log
+cat ~/Library/Logs/llm/health.log          # restarts and missed checks
+cat /Library/Logs/m1model-weekly-reboot.log
+
+# keys
+bash scripts/add-key.sh <client-name>      # adds a key, restarts the gateway once idle, prints the key once
+bash scripts/add-key.sh --list
+```
+
+To revoke a key, delete its `name:key` entry from `GATEWAY_KEYS` in `gateway.env`, then restart the gateway.
+
+Gateway tests: `cd gateway && .venv/bin/python -m pytest`.
+
+## Layout
+
+```
+gateway/   FastAPI queue gateway + agent mode, with tests
+scripts/   start/install/health/reboot scripts, claude-m1.sh, add-key.sh
+system/    LaunchAgent/Daemon plists, SearXNG settings
+bench/     benchmarks and results
+plan.md    phases, decisions log    research.md  background research
+```
