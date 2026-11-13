@@ -195,6 +195,7 @@ clients ──LAN/Tailscale──► gateway.py :8080 ──► engine :8000 (12
 - [x] Engine: prefix cache on (`APC_ENABLED=1`, 16384 blocks ≈ 262k tokens, 12 GB RAM, SSD spill in `~/models/apc-cache`). 27k-token turn: 41 s cold → 1.6 s / 0.7 s on the next turns.
 - [x] `scripts/claude-m1.sh` wraps `claude` with the right env. Real runs: read → Edit → Bash → answer in 27 s; over Tailscale OK.
 - [x] vm1: installed as `~/.local/bin/claude-m1` (on the login-shell PATH), key in `~/.config/m1model/claude-code.key` (mode 600). Test session fixed and ran a file in 58 s (cold cache). Update with `scp scripts/claude-m1.sh vm1@100.100.88.116:.local/bin/claude-m1`.
+- [x] vm1: `~/.local/bin/claude-omniroute` (= `claude-m1 --omniroute`, no flag) for T3 Code's Claude provider `binaryPath`, as a second Claude instance next to the stock one (2026-11-13). Update with `scp scripts/claude-omniroute.sh vm1@100.100.88.116:.local/bin/claude-omniroute`.
 - [ ] Watch: Claude Code still reports a 1M context for unknown models; the wrapper sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW=160000`. The model once claimed an edit it wasn't allowed to make.
 
 ## Phase 8 (optional): Extras
@@ -258,3 +259,4 @@ M1Model/
 | 2026-11-13 | Default model: Qwen3.8-27B-4bit (dense) replaces Qwen3.6-35B-A3B-4bit, user's choice despite ~4× slower decode and ~6× slower long-prompt prefill | Phase 8; health deep check now uses the model flagged `loaded` (the engine lists every cached model) |
 | 2026-11-13 | No speculative decoding: MTP drafter never beats plain decoding on this MoE (break-even code ×1, 1.3–2.3× slower at 4 streams/prose); DFlash2 incompatible | Phase 8; `bench/results-2026-11-13.md` |
 | 2026-11-12 | `hosts.conf` uses Tailscale IPs for m1max, vm1 and unraid (`plutus`, 100.68.114.6) | rsync smoke test passes |
+| 2026-11-13 | Timeouts 30 → 60 min everywhere: engine `MLX_VLM_TOKEN_QUEUE_TIMEOUT=3600`, gateway `REQUEST_TIMEOUT_S=3600`, `claude-m1` `API_TIMEOUT_MS=3600000` (also on vm1), OmniRoute `REQUEST_TIMEOUT_MS=3600000` (container recreated; previous one kept stopped as `omniroute-prev-30min`) | Uncached long prompts on the 27B prefill for 10–25 min. PlutusBot still aborts at 600 s: `AsyncAnthropic()` in `main.py` uses the SDK default timeout |
