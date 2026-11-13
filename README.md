@@ -1,6 +1,6 @@
 # M1Model
 
-A local LLM server on a MacBook Pro M1 Max (64 GB): **Qwen3.6-35B-A3B (4-bit)** behind a queueing gateway,
+A local LLM server on a MacBook Pro M1 Max (64 GB): **Qwen3.8-27B (4-bit, dense)** behind a queueing gateway,
 reachable on the home LAN and over Tailscale. OpenAI- and Anthropic-compatible, with tool calling, vision
 and optional server-side web search. How it was built and why: `plan.md`, `research.md`.
 
@@ -11,8 +11,8 @@ and optional server-side web search. How it was built and why: `plan.md`, `resea
 | Base URL (Tailscale) | `http://m1max:8080/v1` |
 | Base URL (home LAN) | `http://m1max.local:8080/v1` |
 | On the M1 itself | `http://127.0.0.1:8080/v1` |
-| Model | `mlx-community/Qwen3.6-35B-A3B-4bit` (any other name is rewritten to this one) |
-| Through OmniRoute | `http://plutus:20128/v1`, model `m1/mlx-community/Qwen3.6-35B-A3B-4bit`, with an OmniRoute key; falls back to cloud models when the M1 is busy or down |
+| Model | `mlx-community/Qwen3.8-27B-4bit` (any other name is rewritten to this one). Until 2026-11-13 it was `mlx-community/Qwen3.6-35B-A3B-4bit`, which is about 4× faster; to switch back, change `MODEL` in `scripts/start-engine.sh` and `SERVED_MODEL` in `gateway.env`, then restart both. |
+| Through OmniRoute | `http://plutus:20128/v1`, model `m1/mlx-community/Qwen3.6-35B-A3B-4bit` (old name; the gateway serves the 27B for it), with an OmniRoute key; falls back to cloud models when the M1 is busy or down |
 | Auth | `Authorization: Bearer <key>` or `x-api-key: <key>`, one key per client |
 
 Not exposed to the internet. Engine port 8000 listens on localhost only; always go through the gateway.
@@ -26,7 +26,7 @@ from openai import OpenAI
 
 client = OpenAI(base_url="http://m1max:8080/v1", api_key="<your key>")
 r = client.chat.completions.create(
-    model="mlx-community/Qwen3.6-35B-A3B-4bit",
+    model="mlx-community/Qwen3.8-27B-4bit",
     messages=[{"role": "user", "content": "Summarise RFC 9110 in two sentences."}],
 )
 print(r.choices[0].message.content)
@@ -37,7 +37,7 @@ curl:
 ```bash
 curl http://m1max:8080/v1/chat/completions \
   -H "Authorization: Bearer $M1_KEY" -H 'Content-Type: application/json' \
-  -d '{"model":"mlx-community/Qwen3.6-35B-A3B-4bit","messages":[{"role":"user","content":"hi"}]}'
+  -d '{"model":"mlx-community/Qwen3.8-27B-4bit","messages":[{"role":"user","content":"hi"}]}'
 ```
 
 Supported on `/v1/chat/completions`:
@@ -51,7 +51,7 @@ Anthropic Messages API (`/v1/messages`) works too, which is how Claude Code conn
 **Claude Code** on the M1: run `scripts/claude-m1.sh` in place of `claude` (all arguments pass through).
 On another tailnet machine, copy the script over and put the `claude-code` key in
 `~/.config/m1model/claude-code.key` (mode 600). vm1 already has it as `claude-m1`.
-Check its work: this is a 3B-active model, not Opus.
+Check its work: this is a 27B local model, not Opus. It's slow on big prompts (see Limits), so long Claude Code sessions take a while per turn until the prompt cache warms up.
 
 ## Limits
 
@@ -61,7 +61,7 @@ Check its work: this is a 3B-active model, not Opus.
 | Concurrency | 4 requests generate at once; 3 per key. Prompts over 8k tokens prefill one at a time. |
 | Queue | 64 waiting requests; past that, `503` with `Retry-After`. |
 | Timeouts | 900 s waiting in the queue, 1800 s per request. |
-| Speed | About 50–70 tok/s for one stream, about 136 tok/s total across 8. Repeated prompt prefixes are cached (RAM + SSD), so agent loops get fast after the first turn. |
+| Speed | About 20 tok/s for one stream, about 27 tok/s total across 4 (7 each). A ~25k-token prompt takes about 8.5 min before the first token; repeated prompt prefixes are cached (RAM + SSD), so agent loops speed up after the first turn. |
 
 Errors: `401` bad or missing key, `503` queue full or queue timeout, `502` engine down.
 
@@ -71,7 +71,7 @@ Everything runs as LaunchAgents under the auto-login user and restarts itself if
 
 | Job | What |
 |---|---|
-| `local.m1model.engine` | mlx-vlm server on 127.0.0.1:8000 (`scripts/start-engine.sh`); takes about 1 min to load the model |
+| `local.m1model.engine` | mlx-vlm server on 127.0.0.1:8000 (`scripts/start-engine.sh`); takes up to 1 min to load the model |
 | `local.m1model.gateway` | queue gateway on :8080 (`scripts/start-gateway.sh`, settings and keys in `~/.config/m1model/gateway.env`) |
 | `local.m1model.health` | every 60 s: restarts a gateway or engine that stops answering, rotates logs (`scripts/healthcheck.sh`) |
 | `local.m1model.weeklyreboot` | root LaunchDaemon, Sunday 04:30, only once the gateway is idle (`scripts/weekly-reboot.sh`) |

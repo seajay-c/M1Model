@@ -8,7 +8,7 @@
 # Override with env vars, e.g.  ENGINE=mlx bash scripts/start-engine.sh   or   MAX_SEQS=4 ...
 set -euo pipefail
 
-MODEL="${MODEL:-mlx-community/Qwen3.6-35B-A3B-4bit}"
+MODEL="${MODEL:-mlx-community/Qwen3.8-27B-4bit}"   # default since 2026-11-13; before: mlx-community/Qwen3.6-35B-A3B-4bit (~4x faster, see plan.md)
 HOST="${HOST:-127.0.0.1}"
 PORT="${PORT:-8000}"
 MAX_SEQS="${MAX_SEQS:-4}"      # = GLOBAL_CONCURRENCY, chosen in Phase 4

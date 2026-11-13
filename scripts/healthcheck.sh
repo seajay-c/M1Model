@@ -100,7 +100,7 @@ gateway_idle() {
 
 deep_check() {
   local model body
-  model=$(curl -sf -m 10 "$ENGINE/v1/models" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"][0]["id"])' 2>/dev/null) || return 0
+  model=$(curl -sf -m 10 "$ENGINE/v1/models" | python3 -c 'import json,sys; print(next(m["id"] for m in json.load(sys.stdin)["data"] if m.get("loaded")))' 2>/dev/null) || return 0
   body=$(printf '{"model":"%s","messages":[{"role":"user","content":"Reply with OK."}],"max_tokens":1}' "$model")
   if curl -sf -m "$DEEP_TIMEOUT" -o /dev/null -H 'Content-Type: application/json' -d "$body" "$ENGINE/v1/chat/completions"; then
     put deepfails 0

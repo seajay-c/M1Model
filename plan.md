@@ -199,7 +199,7 @@ clients ──LAN/Tailscale──► gateway.py :8080 ──► engine :8000 (12
 
 ## Phase 8 (optional): Extras
 
-- [ ] A second "quality" model, Qwen3.8-27B 4-bit, routed by the `model` field. Check the memory budget first (§1.4); if both models can't stay loaded, use oMLX LRU.
+- [x] ~~A second "quality" model routed by `model`.~~ Instead, 2026-11-13: **Qwen3.8-27B-4bit is now the only (default) model**, by the user's choice. Measured before switching (`bench/spec.py`, `bench/quality.py`, partial run): 20 tok/s single vs 73, 27 vs 125 aggregate at 4 streams, 506 s vs 89 s to first token on a ~25k-token prompt, 15.8 GB resident vs 20 GB. Quality (27B only; the 35B comparison was stopped): tool 3/3, math 3/3, 25k-token needle 3/3, code 0/3 with and without thinking (real bug: regex alternation `m|ms` order). Revert: `MODEL` in `scripts/start-engine.sh` + `SERVED_MODEL` in `gateway.env` (backup `gateway.env.bak-27b`), restart engine and gateway. OmniRoute/PlutusBot still send the old `m1/...35B` name; the gateway rewrites it.
 - [x] ~~Speculative decoding (MTP) for coding-heavy clients.~~ Benchmarked 2026-11-13 (`bench/spec.py`, `bench/results-2026-11-13.md`): the MTP drafter is break-even on code with 1 stream and up to 2.3× slower with 4 streams or on prose; DFlash2 doesn't load. Left off. Re-test on a new mlx-vlm.
 - [x] Quarterly review of new models and engines: cloud routine `trig_01XCK2ETz61XHCTYgci5AjBi` (https://claude.ai/code/routines/trig_01XCK2ETz61XHCTYgci5AjBi), 16:00 UTC (09:00 Phoenix) on the 1st of Feb/May/Aug/Nov, Sonnet 5.5, no connectors. Reads this repo from GitHub (so push before then), researches the web, and opens a PR adding `reviews/YYYY-QN.md`. First run 2027-02-01.
 
@@ -255,5 +255,6 @@ M1Model/
 | 2026-11-12 | GLOBAL_CONCURRENCY = 4 (engine decode 4, prompt 2). 4→8 streams adds only 7% throughput while per-stream speed halves | Phase 4; `bench/results-2026-11-12.md` |
 | 2026-11-12 | Long prompts (>~8k tokens): one at a time in the gateway. A 32K prompt slows other streams ~5× for ~1 min | Phase 4; implement in Phase 5 |
 | 2026-11-12 | Gateway on :8080, keys `owner` and `automations` in `~/.config/m1model/gateway.env` (mode 600, not in git). Per-key 3, long-prompt lane 1, queue timeout 900 s, upstream timeout 1800 s | Phase 5; 11 pytest tests + fairness test pass |
+| 2026-11-13 | Default model: Qwen3.8-27B-4bit (dense) replaces Qwen3.6-35B-A3B-4bit, user's choice despite ~4× slower decode and ~6× slower long-prompt prefill | Phase 8; health deep check now uses the model flagged `loaded` (the engine lists every cached model) |
 | 2026-11-13 | No speculative decoding: MTP drafter never beats plain decoding on this MoE (break-even code ×1, 1.3–2.3× slower at 4 streams/prose); DFlash2 incompatible | Phase 8; `bench/results-2026-11-13.md` |
 | 2026-11-12 | `hosts.conf` uses Tailscale IPs for m1max, vm1 and unraid (`plutus`, plutus) | rsync smoke test passes |

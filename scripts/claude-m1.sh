@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run Claude Code against the M1 gateway (local Qwen3.6-35B-A3B) instead of Anthropic.
+# Run Claude Code against the M1 gateway (local Qwen3.8-27B) instead of Anthropic.
 # Works from any machine on the tailnet. All arguments pass through to `claude`.
 #
 #   scripts/claude-m1.sh                 # interactive
@@ -10,7 +10,7 @@
 set -euo pipefail
 
 M1_URL="${M1_URL:-http://m1max:8080}"     # Tailscale IP; on the M1 itself use http://127.0.0.1:8080
-MODEL="${M1_MODEL:-mlx-community/Qwen3.6-35B-A3B-4bit}"
+MODEL="${M1_MODEL:-mlx-community/Qwen3.8-27B-4bit}"
 
 key="${M1_CLAUDE_KEY:-}"
 [[ -z "$key" && -f "$HOME/.config/m1model/claude-code.key" ]] && key="$(<"$HOME/.config/m1model/claude-code.key")"
