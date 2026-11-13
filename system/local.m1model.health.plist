@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Health check + log rotation every 60 s (plan.md Phase 6). Restarts the gateway/engine when they stop answering.
+     Installed by scripts/install-services.sh. Set ALERT_URL below (e.g. an ntfy topic) to get alerts pushed. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.m1model.health</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/Users/m1max/Repos/mine/seajay-c/M1Model/scripts/healthcheck.sh</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>StartInterval</key><integer>60</integer>
+  <key>RunAtLoad</key><true/>
+  <key>ProcessType</key><string>Background</string>
+  <key>StandardOutPath</key><string>/Users/m1max/Library/Logs/llm/health.log</string>
+  <key>StandardErrorPath</key><string>/Users/m1max/Library/Logs/llm/health.log</string>
+</dict>
+</plist>

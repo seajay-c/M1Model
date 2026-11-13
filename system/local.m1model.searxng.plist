@@ -16,7 +16,7 @@
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>30</integer>
-  <key>StandardOutPath</key><string>/Users/m1max/logs/searxng.log</string>
-  <key>StandardErrorPath</key><string>/Users/m1max/logs/searxng.log</string>
+  <key>StandardOutPath</key><string>/Users/m1max/Library/Logs/llm/searxng.log</string>
+  <key>StandardErrorPath</key><string>/Users/m1max/Library/Logs/llm/searxng.log</string>
 </dict>
 </plist>
