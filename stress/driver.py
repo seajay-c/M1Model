@@ -180,7 +180,8 @@ def run_session(run: Run, lane: str, task: T.Task, ws: str, c: dict) -> dict:
             if t == "system" and st == "thinking_tokens":
                 stats["thinking_events"] += 1
                 continue
-            tf.write(line)
+            e["_t"] = round(time.time(), 2)   # receive time: lines up client events with server logs
+            tf.write(json.dumps(e) + "\n")
             if t == "system":
                 stats["system"][st] = stats["system"].get(st, 0) + 1
                 if st not in ("init",):
@@ -240,6 +241,14 @@ def run_session(run: Run, lane: str, task: T.Task, ws: str, c: dict) -> dict:
                       "wrong_answer" if rec["transport_ok"] else
                       "timeout" if rec["timed_out"] else
                       "max_turns" if (result or {}).get("subtype") == "error_max_turns" else "error")
+    if rec["outcome"] != "pass" or stats["system"].get("api_retry"):
+        # Claude Code's own transcript has per-request timestamps and API error details.
+        for root, _, files in os.walk(os.path.join(cfg, "projects")):
+            for f in files:
+                if f.endswith(".jsonl"):
+                    with open(os.path.join(root, f), "rb") as src, \
+                            gzip.open(os.path.join(run.dir, "sessions", f"{sid}.cc-{f}.gz"), "wb") as dst:
+                        shutil.copyfileobj(src, dst)
     shutil.rmtree(cfg, ignore_errors=True)
     append(os.path.join(run.dir, "results.jsonl"), rec)
     run.beat(lane, idle_since=time.time(), last=sid, last_outcome=rec["outcome"])
