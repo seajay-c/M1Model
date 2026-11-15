@@ -122,7 +122,9 @@ def t1(proj: str, info: dict, rng: random.Random) -> Task:
             if not hit:
                 return False, "marker not in first 3 lines (model may have claimed an edit it did not make)"
             rest = "".join(l for i, l in enumerate(lines) if i != hit[0])
-            return (rest == orig, "marker present, rest unchanged" if rest == orig else "marker present but other content changed")
+            # A UTF-8 BOM stays at byte 0, so it moves onto the marker line: compare without it.
+            rest, base = rest.replace("﻿", ""), orig.replace("﻿", "")
+            return (rest == base, "marker present, rest unchanged" if rest == base else "marker present but other content changed")
         line = f"{c} {tag}"
         prompt = (PREAMBLE + f"Add exactly this line as a new line near the top of `{f}` (line 1, or line 2 if line 1 is a "
                   f"shebang or encoding line): `{line}`. Make no other change to that file or any other file. "
@@ -192,7 +194,7 @@ def t2(proj: str, info: dict, rng: random.Random) -> Task:
         prompt = (PREAMBLE + f"Read `{ctx}`" + (f" and `{info['srs']}`" if info["srs"] and info["srs"] != ctx else "") +
                   ". Pick 5 concrete functional requirements. For each, find the code that implements it (cite "
                   "file:line) or state that none exists. Do not edit anything. Present a table, then finish with one "
-                  "line exactly like: VERDICT: <implemented>/5")
+                  "line `VERDICT: N/5`, where N is the digit 0-5 counting the implemented ones (e.g. VERDICT: 3/5)")
         return Task("t2", kind, proj, prompt,
                     lambda ws, r: (bool(re.search(r"VERDICT:\s*[0-5]\s*/\s*5", r)), "VERDICT line"), read_only=True, ref=ctx)
     if kind == "increment_plan":

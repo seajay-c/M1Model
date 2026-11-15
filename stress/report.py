@@ -68,7 +68,7 @@ def main():
     if os.path.exists(os.path.join(d, "vm1", "heartbeat.json")):
         hb = json.load(open(os.path.join(d, "vm1", "heartbeat.json")))
     cutoff = time.time() - a.since_h * 3600 if a.since_h else 0
-    res = [r for r in res if r["ts_start"] >= cutoff]
+    res = [r for r in res if r.get("ts_end", r["ts_start"]) >= cutoff]  # finished in window
     prb = [r for r in prb if r["ts"] >= cutoff]
     met = [r for r in met if r["ts"] >= cutoff]
     errs = [r for r in errs if r["ts"] >= cutoff]
