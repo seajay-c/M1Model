@@ -197,6 +197,39 @@ async def test_long_prompts_share_one_lane(make_gw, fake):
     assert log[0][0] == "start" and log[1][0] == "end"               # second long started after first ended
 
 
+@pytest.mark.parametrize("keepalive", [0, 0.1])
+async def test_streaming_long_prompt_leaves_lane_after_first_chunk(make_gw, fake, keepalive):
+    # A long generation must not hold the long-prompt lane: only its prefill should.
+    gw = make_gw(global_concurrency=4, per_key_concurrency=4, long_prompt_tokens=100, keepalive_s=keepalive)
+    big = "x" * 2000
+    async with httpx.AsyncClient(base_url=gw.url, timeout=10) as c:
+        async with c.stream("POST", "/v1/chat/completions", headers=hdr(),
+                            json=body("gen", 0.1, stream=True, content=big,
+                                      fake_chunks=20, fake_chunk_delay=0.1)) as r:
+            it = r.aiter_raw()
+            while b"data: " not in await it.__anext__():  # wait for the first real chunk
+                pass
+            t0 = time.monotonic()
+            second = await post(gw, body("long2", 0.1, content=big), KEY_B)
+            assert second.status_code == 200 and time.monotonic() - t0 < 0.8  # not behind the 2 s decode
+            assert gw.gw.stats["active"] == 1 and gw.gw.long_sem._value == 1     # first still holds global
+            async for _ in it:
+                pass
+    assert gw.gw.long_sem._value == 1 and gw.gw.global_sem._value == 4
+
+
+async def test_long_prompt_lane_still_serializes_prefill(make_gw, fake):
+    # Before its first byte (queued or prefilling) a long streaming request keeps the lane.
+    gw = make_gw(global_concurrency=4, per_key_concurrency=4, long_prompt_tokens=100, keepalive_s=0.1)
+    big = "x" * 2000
+    first = asyncio.create_task(stream_text(gw, "/v1/chat/completions", body("p1", 0.5, stream=True, content=big)))
+    await asyncio.sleep(0.1)
+    await post(gw, body("p2", 0.0, content=big), KEY_B)
+    await first
+    log = [e for e in fake.st["log"] if e[1] in ("p1", "p2")]
+    assert log[:2] == [("start", "p1"), ("end", "p1")]  # p2's engine call began only after p1's prefill
+
+
 async def test_models_and_status(make_gw):
     gw = make_gw()
     async with httpx.AsyncClient(base_url=gw.url, headers=hdr()) as c:
@@ -236,3 +269,108 @@ async def test_anthropic_messages_path_is_proxied(make_gw, fake):
         r = await c.post("/v1/messages?beta=true", json={"model": "m", "max_tokens": 5,
                          "messages": [{"role": "user", "content": "hi"}]}, headers={"x-api-key": KEY_A})
     assert r.status_code == 200 and r.json()["type"] == "message"
+
+
+# --- keepalive (Claude Code drops a stream that is silent for 5 min) ---------------------------
+
+async def stream_text(gw, path, b, timeout=10):
+    async with httpx.AsyncClient(base_url=gw.url, timeout=timeout) as c:
+        r = await c.post(path, json=b, headers=hdr())
+        return r.status_code, r.text
+
+
+async def test_silent_prefill_gets_keepalives_then_data(make_gw):
+    gw = make_gw(keepalive_s=0.1)
+    status, text = await stream_text(gw, "/v1/chat/completions", body(stream=True, delay=0.55))
+    assert status == 200
+    assert text.count(": keepalive\n\n") >= 3
+    assert text.count("data: ") == 4 and text.rstrip().endswith("[DONE]")
+
+
+async def test_anthropic_stream_gets_ping_events(make_gw):
+    gw = make_gw(keepalive_s=0.1)
+    status, text = await stream_text(gw, "/v1/messages", body(stream=True, delay=0.45))
+    assert status == 200
+    events = [e for e in text.split("\n\n") if e]
+    assert events[0] == 'event: ping\ndata: {"type": "ping"}'
+    assert [e.split("\n")[0] for e in events if "ping" not in e] == [
+        "event: message_start", "event: content_block_delta", "event: message_stop"]
+
+
+async def test_anthropic_silence_after_message_start_gets_pings(make_gw):
+    # The engine sends message_start, then buffers a whole tool call: minutes of silence mid-stream.
+    gw = make_gw(keepalive_s=0.1)
+    status, text = await stream_text(gw, "/v1/messages", {**body(stream=True), "fake_mid_delay": 0.45})
+    assert status == 200
+    heads = [e.split("\n")[0] for e in text.split("\n\n") if e]
+    assert heads[0] == "event: message_start" and heads[-1] == "event: message_stop"
+    assert heads[1:-2] and set(heads[1:-2]) == {"event: ping"} and len(heads[1:-2]) >= 3
+
+
+async def test_queued_stream_gets_keepalives_while_waiting(make_gw, fake):
+    gw = make_gw(global_concurrency=1, keepalive_s=0.1)
+    first = asyncio.create_task(post(gw, body("hold", 0.6)))
+    await asyncio.sleep(0.1)
+    async with httpx.AsyncClient(base_url=gw.url, timeout=10) as c:
+        async with c.stream("POST", "/v1/chat/completions", headers=hdr(),
+                            json=body("queued", stream=True)) as r:
+            t0 = time.monotonic()
+            it = r.aiter_raw()
+            first_bytes = await it.__anext__()
+            assert r.status_code == 200 and time.monotonic() - t0 < 0.4   # before the slot frees
+            assert first_bytes.startswith(b": keepalive")
+            rest = b"".join([b async for b in it])
+    assert rest.rstrip().endswith(b"[DONE]")
+    assert (await first).status_code == 200
+    assert gw.gw.stats["active"] == 0
+
+
+async def test_no_keepalive_inside_an_event(make_gw):
+    gw = make_gw(keepalive_s=0.05)
+    status, text = await stream_text(gw, "/v1/chat/completions",
+                                     body(stream=True, fake_chunks=2, fake_split_pause=0.3))
+    assert status == 200 and ": keepalive" not in text
+    assert text.count("data: ") == 3
+
+
+async def test_fast_errors_keep_their_status(make_gw):
+    gw = make_gw(upstream=f"http://127.0.0.1:{free_port()}", global_concurrency=1, keepalive_s=5)
+    for _ in range(2):  # slot must not leak
+        status, _ = await stream_text(gw, "/v1/chat/completions", body(stream=True), timeout=15)
+        assert status == 502
+    assert gw.gw.stats["active"] == 0
+
+
+async def test_queue_timeout_after_keepalives_is_an_error_event(make_gw, fake):
+    gw = make_gw(global_concurrency=1, keepalive_s=0.05, queue_timeout_s=0.3)
+    first = asyncio.create_task(post(gw, body("hold", 1.0)))
+    await asyncio.sleep(0.1)
+    status, text = await stream_text(gw, "/v1/messages", body(stream=True))
+    assert status == 200
+    assert "event: error" in text and "overloaded_error" in text and "queue wait timeout" in text
+    assert gw.gw.stats["timeouts"] == 1
+    assert (await first).status_code == 200
+    await asyncio.sleep(0.1)
+    assert gw.gw.stats["active"] == 0 and gw.gw.stats["waiting"] == 0
+
+
+async def test_disconnect_during_keepalive_wait_frees_place(make_gw, fake):
+    gw = make_gw(global_concurrency=1, keepalive_s=0.05)
+    first = asyncio.create_task(post(gw, body("hold", 1.0)))
+    await asyncio.sleep(0.1)
+    async with httpx.AsyncClient(base_url=gw.url, timeout=10) as c:
+        async with c.stream("POST", "/v1/chat/completions", headers=hdr(),
+                            json=body("gives-up", stream=True)) as r:
+            await r.aiter_raw().__anext__()  # got a keepalive, then hang up
+    await asyncio.sleep(0.4)
+    assert gw.gw.stats["waiting"] == 0
+    assert (await first).status_code == 200
+    assert (await post(gw, body("after"))).status_code == 200
+    assert ("start", "gives-up") not in fake.st["log"]
+    assert gw.gw.stats["active"] == 0
+
+
+async def test_keepalive_off_restores_plain_passthrough(make_gw):
+    gw = make_gw(keepalive_s=0)
+    status, text = await stream_text(gw, "/v1/chat/completions", body(stream=True, delay=0.3))
+    assert status == 200 and "keepalive" not in text

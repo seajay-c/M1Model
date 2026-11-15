@@ -63,7 +63,12 @@ def create_fake() -> FastAPI:
                 await asyncio.sleep(delay)
                 for i in range(n):
                     d = {"choices": [{"index": 0, "delta": {"content": f"t{i} "}}]}
-                    yield f"data: {json.dumps(d)}\n\n".encode()
+                    ev = f"data: {json.dumps(d)}\n\n".encode()
+                    if b.get("fake_split_pause"):  # half an event, a pause, then the rest
+                        yield ev[:10]
+                        await asyncio.sleep(float(b["fake_split_pause"]))
+                        ev = ev[10:]
+                    yield ev
                     await asyncio.sleep(cd)
                 yield b"data: [DONE]\n\n"
                 ok = True
@@ -75,6 +80,16 @@ def create_fake() -> FastAPI:
     async def messages(request: Request):
         b = await request.json()
         st["bodies"].append(b)
+        if b.get("stream"):
+            delay = float(b.get("fake_delay", 0))
+
+            async def agen():
+                await asyncio.sleep(delay)  # silent "prefill"
+                for name in ("message_start", "content_block_delta", "message_stop"):
+                    yield f"event: {name}\ndata: {json.dumps({'type': name})}\n\n".encode()
+                    if name == "message_start":  # silent tool-call generation (the engine buffers it)
+                        await asyncio.sleep(float(b.get("fake_mid_delay", 0)))
+            return StreamingResponse(agen(), media_type="text/event-stream")
         return JSONResponse({"type": "message", "role": "assistant", "model": b.get("model"),
                              "content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn",
                              "usage": {"input_tokens": 1, "output_tokens": 1}})

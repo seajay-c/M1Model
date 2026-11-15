@@ -50,6 +50,10 @@ class Config:
     queue_timeout_s: float = 900       # a 32K prompt alone takes ~55 s to first token
     request_timeout_s: float = 3600    # upstream read timeout (non-streaming waits for the whole answer)
     disconnect_poll_s: float = 0.25
+    # Streaming requests: if the engine has sent nothing for this long (queued, prefilling, or a
+    # silent gap), send an SSE keepalive. Claude Code's runtime drops a stream that is silent for
+    # 5 min regardless of its timeout settings, and a 30k+ uncached prefill takes longer. 0 = off.
+    keepalive_s: float = 15
     # Single-model server: any other model name (e.g. Claude Code's "claude-haiku-...") is
     # rewritten to this, so the engine never tries to load a model it doesn't have. "" = off.
     served_model: str = ""
@@ -70,6 +74,7 @@ class Config:
             max_queue=int(_env("MAX_QUEUE", "64")),
             queue_timeout_s=float(_env("QUEUE_TIMEOUT_S", "900")),
             request_timeout_s=float(_env("REQUEST_TIMEOUT_S", "3600")),
+            keepalive_s=float(_env("KEEPALIVE_S", "15")),
             served_model=_env("SERVED_MODEL", ""),
             agent=AgentConfig(
                 searxng_url=_env("SEARXNG_URL", AgentConfig.searxng_url),
@@ -180,6 +185,18 @@ class Slot:
         gw.stats["active"] += 1
         gw.active_by_key[self.user] += 1
 
+    def release_long(self):
+        """Leave the long-prompt lane, keeping the per-key and global slots.
+
+        Called on the engine's first streamed bytes: the engine sends nothing until the first token,
+        so the prefill the lane serializes is over. Holding the lane through decode let one
+        13.8k-token generation (23 min) block every other >8k-token request behind it.
+        """
+        sem = self.gw.long_sem
+        if sem in self.held:
+            self.held.remove(sem)
+            sem.release()
+
     def release(self):
         if self.active:
             self.active = False
@@ -193,6 +210,42 @@ class Slot:
 async def _wait_disconnect(request: Request, poll: float):
     while not await request.is_disconnected():
         await asyncio.sleep(poll)
+
+
+def _keepalive_frame(path: str) -> bytes:
+    # Anthropic clients expect named events (ping is part of the protocol); OpenAI clients skip
+    # SSE comment lines.
+    if path.startswith("messages"):
+        return b'event: ping\ndata: {"type": "ping"}\n\n'
+    return b": keepalive\n\n"
+
+
+def _error_frame(path: str, status: int, message: str) -> bytes:
+    """An error delivered inside an already-started (HTTP 200) event stream."""
+    if path.startswith("messages"):
+        kind = "overloaded_error" if status in (429, 503, 529) else "api_error"
+        d = {"type": "error", "error": {"type": kind, "message": message}}
+        return f"event: error\ndata: {json.dumps(d)}\n\n".encode()
+    d = {"error": {"message": message, "type": "server_error", "code": status}}
+    return f"data: {json.dumps(d)}\n\ndata: [DONE]\n\n".encode()
+
+
+def _at_event_boundary(tail: bytes) -> bool:
+    return tail.endswith(b"\n\n") or tail.endswith(b"\r\n\r\n")
+
+
+async def _stop(task: asyncio.Future):
+    """Cancel task once and wait for its cleanup, even if we are being cancelled ourselves.
+
+    A plain `await task` would forward every cancellation of the caller into the task (anyio
+    re-cancels a cancelled scope at each checkpoint), interrupting its finally block before it
+    closes the engine connection.
+    """
+    task.cancel()
+    try:
+        await asyncio.shield(task)
+    except BaseException:
+        pass
 
 
 async def _cancel(task: asyncio.Future):
@@ -247,6 +300,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         long = estimate_prompt_tokens(parsed) > gw.cfg.long_prompt_tokens
 
         slot = Slot(gw, user, long)
+        if wants_stream and gw.cfg.keepalive_s > 0:
+            return await stream_with_keepalive(path, body, slot, request)
         await slot.acquire(request)
         try:
             req = gw.client.build_request("POST", f"/v1/{path}", content=body,
@@ -261,6 +316,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             async def relay():
                 try:
                     async for chunk in upstream.aiter_raw():
+                        slot.release_long()
                         yield chunk
                 finally:  # runs on completion AND on client disconnect
                     await upstream.aclose()
@@ -279,6 +335,111 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             slot.release()
         return Response(data, status_code=upstream.status_code,
                         media_type=upstream.headers.get("content-type", "application/json"))
+
+    async def stream_with_keepalive(path: str, body: bytes, slot: Slot, request: Request):
+        """Streaming proxy that never goes quiet for longer than keepalive_s.
+
+        One task (pump) owns the slot and the engine connection: it queues for the slot, opens the
+        engine stream and feeds its chunks into a small queue; cancelling it closes everything,
+        as a cancelled plain relay would. The response side reads that queue:
+
+        - If the engine answers (or the request fails) within keepalive_s, status codes pass
+          through unchanged.
+        - Otherwise the client gets 200 + keepalives at once, so a long queue wait or prefill
+          can't trip its idle timeout; a later failure becomes an SSE error event.
+        - Mid-stream, a keepalive goes out after keepalive_s of engine silence, only between events.
+        """
+        ka = gw.cfg.keepalive_s
+        ping = _keepalive_frame(path)
+        q: asyncio.Queue = asyncio.Queue(maxsize=64)
+
+        async def pump():
+            try:
+                await slot.acquire(request)
+            except HTTPException as e:
+                await q.put(("error", e.status_code, str(e.detail)))
+                return
+            upstream = None
+            try:
+                req = gw.client.build_request("POST", f"/v1/{path}", content=body,
+                                              headers=gw.upstream_headers())
+                try:
+                    upstream = await gw.client.send(req, stream=True)
+                except Exception:
+                    gw.stats["upstream_errors"] += 1
+                    await q.put(("error", 502, "upstream unavailable"))
+                    return
+                ctype = upstream.headers.get("content-type", "application/json")
+                if upstream.status_code != 200:
+                    await q.put(("reply", upstream.status_code, ctype, await upstream.aread()))
+                    return
+                await q.put(("head", ctype))
+                try:
+                    async for chunk in upstream.aiter_raw():
+                        slot.release_long()  # prefill is over once the engine sends anything
+                        await q.put(("chunk", chunk))
+                except Exception:
+                    gw.stats["upstream_errors"] += 1
+                    await q.put(("error", 502, "upstream failed mid-stream"))
+                    return
+                await q.put(("end",))
+            finally:  # completion, error, or cancelled because the client went away
+                try:
+                    if upstream is not None:
+                        await upstream.aclose()
+                finally:
+                    slot.release()
+
+        task = asyncio.ensure_future(pump())
+
+        async def next_item(timeout: float):
+            try:
+                return await asyncio.wait_for(q.get(), timeout)
+            except asyncio.TimeoutError:
+                return None
+
+        try:
+            first = await next_item(ka)
+        except BaseException:
+            await _stop(task)
+            raise
+        if first is not None and first[0] == "error":
+            raise HTTPException(first[1], first[2])
+        if first is not None and first[0] == "reply":
+            return Response(first[3], status_code=first[1], media_type=first[2])
+
+        async def gen():
+            item = first
+            tail = b"\n\n"
+            try:
+                if item is None:
+                    yield ping
+                while True:
+                    if item is None:
+                        item = await next_item(ka)
+                        if item is None:
+                            if _at_event_boundary(tail):
+                                yield ping
+                            continue
+                    kind = item[0]
+                    if kind == "chunk" and item[1]:
+                        tail = (tail + item[1])[-4:]
+                        yield item[1]
+                    elif kind == "end":
+                        return
+                    elif kind == "error":
+                        if _at_event_boundary(tail):
+                            yield _error_frame(path, item[1], item[2])
+                        return
+                    elif kind == "reply":
+                        yield _error_frame(path, item[1], item[3].decode(errors="replace")[:2000])
+                        return
+                    item = None
+            finally:
+                await _stop(task)
+
+        ctype = first[1] if first is not None and first[0] == "head" else "text/event-stream"
+        return StreamingResponse(gen(), status_code=200, media_type=ctype)
 
     async def model_call(payload: dict, user: str, request: Request) -> tuple[int, dict]:
         """One non-streaming engine call that holds a slot only while it runs."""
