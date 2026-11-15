@@ -61,6 +61,12 @@ export CLAUDE_CODE_AUTO_COMPACT_WINDOW="${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-90000
 # Claude Code gives up on a request after 10 min by default; an uncached 68k-token prompt
 # takes ~12.5 min to prefill on the 27B. 60 min = the gateway's request timeout.
 export API_TIMEOUT_MS="${API_TIMEOUT_MS:-3600000}"
+# Separate from API_TIMEOUT_MS: Claude Code's stream watchdog aborts and retries a stream that
+# sends no SSE event for max(CLAUDE_STREAM_IDLE_TIMEOUT_MS, 300 s). Before the gateway's keepalive
+# pings, any prompt needing > 5 min of prefill (~30k+ uncached tokens) looped forever (stress s1,
+# 2026-11-13: a 49k prompt aborted at exactly 300 s twice). Kept as a second layer for direct
+# engine routes; 30 min is the byte watchdog's hard cap and covers a 90k-token prefill.
+export CLAUDE_STREAM_IDLE_TIMEOUT_MS="${CLAUDE_STREAM_IDLE_TIMEOUT_MS:-1800000}"
 # No telemetry/update checks to Anthropic while running locally.
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 
