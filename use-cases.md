@@ -204,3 +204,21 @@ Notes:
 - Meeting summaries: https://huggingface.co/LiquidAI/LFM2-2.6B-Transcript/commit/5f40e8d6d2ea198b9d9b5826485e2f1156297047
 - General local use: https://dev.to/itsaryanchauhan/gemma-vs-ollama-vs-local-llms-which-one-should-you-actually-use-1kp5 · https://dev.to/murat_aslan_fa44b545aaa2c/the-complete-guide-to-local-ai-coding-in-2026-205l
 - Fabricated references caution: https://reflect.ucl.ac.uk/education-ai-innovation-andrew-williams-blog/2026/02
+
+My Lord, the shortlist, ranked by payoff for a homelab:
+
+1. **Local coding agent.** This is the model's strongest suit: Alibaba's own evals put it at 61.7% on SWE-bench Pro (vendor-reported, so discount accordingly). Point OpenCode, Aider, or Cline at an OpenAI-compatible endpoint for IaC, compose files, Ansible, and scripts.
+2. **Infra ops agent.** Tool calling is supported, so wire it to MCP servers for Proxmox, Docker, and SSH, plus log triage from Loki or journald and alert summarisation. Keep it read-only by default and gate writes behind approval.
+3. **Document pipeline.** Vision is native rather than an adapter, with text, image and video inputs, so it can do the OCR, tagging, and titling for paperless-ngx (via paperless-ai or paperless-gpt) on receipts, scans, and manuals.
+4. **Private RAG over your own data.** Native context is 262,144 tokens, so whole repos or config trees fit without chunking, VRAM permitting. Open WebUI with Qdrant or pgvector covers notes, wikis, and homelab docs.
+5. **Home Assistant brain.** Use it as the conversation agent with Whisper and Piper via Wyoming for voice, and feed it Frigate snapshots for camera event descriptions ("person at the door carrying a package").
+6. **Self-hosted research.** SearXNG plus Open WebUI or Perplexica gives you web search with synthesis and nothing leaving the LAN.
+7. **Batch automation glue.** n8n workflows for email and RSS triage, digest generation, transcript summarisation, and media library metadata cleanup. Run these overnight, when throughput doesn't matter.
+
+**Backend**
+- **Serving:** vLLM and SGLang both have official recipes; use either if you want concurrency across several of the above. For a single user or tight VRAM, use llama.cpp with a GGUF.
+- **Quant:** Q4_K_M fits in roughly 17-18 GB, so a 24 GB card leaves room for context. Qwen also publishes an FP8 artifact if you have 32 GB or more.
+- **Routing:** put LiteLLM in front as a single endpoint, so every service gets its own key and you can swap models without touching clients.
+- **Thinking:** Reasoning can be toggled, so turn it off for Home Assistant and tagging (latency) and on for coding and ops.
+
+The main constraint is KV cache: the 262K window is theoretical on consumer VRAM, so budget 32-64K per slot in practice.
