@@ -74,13 +74,13 @@ Check its work: this is a 27B local model, not Opus. It's slow on big prompts (s
 
 | | |
 |---|---|
-| Context | 262k tokens. Claude Code compacts at 90k (`claude-m1.sh` sets this, so a cache miss stays inside the 60 min timeouts). |
+| Context | 262k tokens. Claude Code compacts near 250k (`claude-m1.sh` sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW=250000`; it actually compacts around 220-235k). An uncached prompt that size takes 40-70 min before the first token. |
 | Concurrency | 4 requests generate at once; 3 per key. Prompts over 8k tokens prefill one at a time. |
 | Queue | 64 waiting requests; past that, `503` with `Retry-After`. |
-| Timeouts | 900 s waiting in the queue, 3600 s per request. |
+| Timeouts | Streaming requests get an SSE ping every 15 s of silence, so clients never time out. A watchdog judges them by real progress instead: no bytes and no engine progress (engine log) for 300 s → `overloaded_error` (clients retry); a response that turns into the same block repeated → ended as `max_tokens` with a note. The 7200 s queue and request limits are backstops. Live view: `/status` → `watchdog`. |
 | Speed | About 20 tok/s for one stream, about 27 tok/s total across 4 (7 each). A ~25k-token prompt takes about 8.5 min before the first token; repeated prompt prefixes are cached (RAM + SSD), so agent loops speed up after the first turn. |
 
-Errors: `401` bad or missing key, `503` queue full or queue timeout, `502` engine down.
+Errors: `401` bad or missing key, `503` queue full or queue timeout, `502` engine down. Inside an already-started stream, the same failures (and watchdog stalls) arrive as an SSE `error` event.
 
 ## Operations (on the M1)
 

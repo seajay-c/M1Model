@@ -25,9 +25,10 @@ case "$ENGINE" in
     export APC_MEMORY_MAX_GB="${APC_MEMORY_MAX_GB:-12}"
     export APC_DISK_PATH="${APC_DISK_PATH:-$HOME/models/apc-cache}"   # SSD spill, survives restarts
     export APC_DISK_MAX_GB="${APC_DISK_MAX_GB:-60}"
-    # Max wait for the next token, in seconds (default 600). An uncached ~68k-token prompt on the
-    # 27B prefills at ~90 tok/s = ~12.5 min, so 600 s killed it. Match the gateway's 3600 s.
-    export MLX_VLM_TOKEN_QUEUE_TIMEOUT="${MLX_VLM_TOKEN_QUEUE_TIMEOUT:-3600}"
+    # Max wait for the next token, in seconds (default 600). A backstop only: the gateway's watchdog
+    # cancels requests that stop making progress. Claude Code now compacts near 250k tokens, and an
+    # uncached prompt that size prefills for 40-70 min on the 27B. Match the gateway's 7200 s.
+    export MLX_VLM_TOKEN_QUEUE_TIMEOUT="${MLX_VLM_TOKEN_QUEUE_TIMEOUT:-7200}"
     exec "$VENV_BIN/mlx_vlm.server" --model "$MODEL" \
       --host "$HOST" --port "$PORT" \
       --max-num-seqs "$MAX_SEQS" \

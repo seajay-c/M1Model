@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import time
 from collections import defaultdict
@@ -26,6 +27,9 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from agent import AgentConfig, Tools, completion_to_sse, run_agent
+from stallwatch import EngineLogTail, LoopDetector, RequestTracker, SSEContent
+
+log = logging.getLogger("uvicorn.error")
 
 
 # reasoning_effort values the model's chat template rejects → nearest accepted one
@@ -47,13 +51,27 @@ class Config:
     long_prompt_tokens: int = 8000     # prompts above this share a single lane
     long_concurrency: int = 1
     max_queue: int = 64                # max requests waiting at once
-    queue_timeout_s: float = 900       # a 32K prompt alone takes ~55 s to first token
-    request_timeout_s: float = 3600    # upstream read timeout (non-streaming waits for the whole answer)
+    # Wall-clock backstops only. Streaming requests are judged by the watchdog (engine progress),
+    # so these just need to exceed the slowest legitimate wait: an uncached ~250k-token prefill.
+    queue_timeout_s: float = 7200
+    request_timeout_s: float = 7200    # upstream read timeout (non-streaming waits for the whole answer)
     disconnect_poll_s: float = 0.25
     # Streaming requests: if the engine has sent nothing for this long (queued, prefilling, or a
     # silent gap), send an SSE keepalive. Claude Code's runtime drops a stream that is silent for
     # 5 min regardless of its timeout settings, and a 30k+ uncached prefill takes longer. 0 = off.
     keepalive_s: float = 15
+    # Watchdog for keepalive streams (stallwatch.py). Pings hide silence from the client, so liveness
+    # comes from the engine log instead: a stream with no bytes of its own and no engine progress
+    # line for stall_s is cancelled with a retryable overloaded_error. A response whose text turns
+    # into one block repeated over and over is cut: loop_action "stop" ends the message as if it hit
+    # max_tokens with a note ("log" only counts it). No readable engine log = no stall check.
+    watchdog: bool = True
+    engine_log: str = os.path.expanduser("~/Library/Logs/llm/engine.log")
+    engine_log_poll_s: float = 1.0
+    stall_s: float = 300
+    loop_action: str = "stop"
+    loop_min_chars: int = 2000
+    loop_min_repeats: int = 4
     # Single-model server: any other model name (e.g. Claude Code's "claude-haiku-...") is
     # rewritten to this, so the engine never tries to load a model it doesn't have. "" = off.
     served_model: str = ""
@@ -72,9 +90,16 @@ class Config:
             long_prompt_tokens=int(_env("LONG_PROMPT_TOKENS", "8000")),
             long_concurrency=int(_env("LONG_CONCURRENCY", "1")),
             max_queue=int(_env("MAX_QUEUE", "64")),
-            queue_timeout_s=float(_env("QUEUE_TIMEOUT_S", "900")),
-            request_timeout_s=float(_env("REQUEST_TIMEOUT_S", "3600")),
+            queue_timeout_s=float(_env("QUEUE_TIMEOUT_S", "7200")),
+            request_timeout_s=float(_env("REQUEST_TIMEOUT_S", "7200")),
             keepalive_s=float(_env("KEEPALIVE_S", "15")),
+            watchdog=_env("WATCHDOG", "1") not in ("0", "false", "off", ""),
+            engine_log=os.path.expanduser(_env("ENGINE_LOG", cls.engine_log)),
+            engine_log_poll_s=float(_env("ENGINE_LOG_POLL_S", "1")),
+            stall_s=float(_env("STALL_S", "300")),
+            loop_action=_env("LOOP_ACTION", "stop"),
+            loop_min_chars=int(_env("LOOP_MIN_CHARS", "2000")),
+            loop_min_repeats=int(_env("LOOP_MIN_REPEATS", "4")),
             served_model=_env("SERVED_MODEL", ""),
             agent=AgentConfig(
                 searxng_url=_env("SEARXNG_URL", AgentConfig.searxng_url),
@@ -117,9 +142,12 @@ class Gateway:
         self.key_sems: dict[str, asyncio.Semaphore] = defaultdict(
             lambda: asyncio.Semaphore(cfg.per_key_concurrency))
         self.stats = {"waiting": 0, "active": 0, "served": 0, "rejected": 0,
-                      "timeouts": 0, "disconnected_in_queue": 0, "upstream_errors": 0}
+                      "timeouts": 0, "disconnected_in_queue": 0, "upstream_errors": 0,
+                      "stalls": 0, "loops": 0}
         self.active_by_key: dict[str, int] = defaultdict(int)
         self.client: httpx.AsyncClient | None = None
+        self.tail = EngineLogTail(cfg.engine_log) if cfg.watchdog else None
+        self.tracker = RequestTracker(self.tail)
 
     def auth(self, request: Request) -> str:
         if not self.cfg.keys:
@@ -230,6 +258,10 @@ def _error_frame(path: str, status: int, message: str) -> bytes:
     return f"data: {json.dumps(d)}\n\ndata: [DONE]\n\n".encode()
 
 
+LOOP_NOTE = ("\n\n[gateway: generation stopped - the output was repeating the same text. "
+             "Do not repeat it; continue differently.]")
+
+
 def _at_event_boundary(tail: bytes) -> bool:
     return tail.endswith(b"\n\n") or tail.endswith(b"\r\n\r\n")
 
@@ -267,8 +299,26 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             timeout=httpx.Timeout(gw.cfg.request_timeout_s, connect=10),
             limits=httpx.Limits(max_connections=gw.cfg.global_concurrency * 2 + 4),
         )
+        tail_task = asyncio.ensure_future(follow_engine_log()) if gw.tail else None
         yield
+        if tail_task:
+            await _cancel(tail_task)
+            gw.tail.close()
         await gw.client.aclose()
+
+    async def follow_engine_log():
+        warned = None
+        while True:
+            try:
+                gw.tail.poll()
+            except Exception as e:  # never let the tail kill the gateway
+                log.warning("watchdog: engine log read failed: %r", e)
+            if gw.tail.available != warned:
+                warned = gw.tail.available
+                if not warned:
+                    log.warning("watchdog: engine log %s not readable; stall detection off until it is",
+                                gw.cfg.engine_log)
+            await asyncio.sleep(gw.cfg.engine_log_poll_s)
 
     app = FastAPI(lifespan=lifespan, title="M1Model gateway")
     app.state.gw = gw
@@ -301,7 +351,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
         slot = Slot(gw, user, long)
         if wants_stream and gw.cfg.keepalive_s > 0:
-            return await stream_with_keepalive(path, body, slot, request)
+            return await stream_with_keepalive(path, body, slot, request,
+                                               estimate_prompt_tokens(parsed))
         await slot.acquire(request)
         try:
             req = gw.client.build_request("POST", f"/v1/{path}", content=body,
@@ -336,22 +387,46 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return Response(data, status_code=upstream.status_code,
                         media_type=upstream.headers.get("content-type", "application/json"))
 
-    async def stream_with_keepalive(path: str, body: bytes, slot: Slot, request: Request):
-        """Streaming proxy that never goes quiet for longer than keepalive_s.
+    async def stream_with_keepalive(path: str, body: bytes, slot: Slot, request: Request,
+                                    est_tokens: int = 0):
+        """Streaming proxy that never goes quiet for longer than keepalive_s, with a watchdog.
 
         One task (pump) owns the slot and the engine connection: it queues for the slot, opens the
-        engine stream and feeds its chunks into a small queue; cancelling it closes everything,
-        as a cancelled plain relay would. The response side reads that queue:
+        engine stream and feeds complete SSE events into a small queue; cancelling it closes
+        everything, as a cancelled plain relay would. The response side reads that queue:
 
         - If the engine answers (or the request fails) within keepalive_s, status codes pass
           through unchanged.
         - Otherwise the client gets 200 + keepalives at once, so a long queue wait or prefill
           can't trip its idle timeout; a later failure becomes an SSE error event.
         - Mid-stream, a keepalive goes out after keepalive_s of engine silence, only between events.
+
+        Watchdog (cfg.watchdog): because the client never sees silence, the gateway judges
+        liveness itself. Stall: no bytes for this request and no engine-log progress for stall_s
+        -> cancel upstream, send a retryable overloaded_error. Loop: the generated text's tail is
+        one block repeated -> cancel upstream and end the message as if it hit max_tokens, with a
+        note (or an error event if a tool call's JSON is open, since that can't be closed validly).
         """
         ka = gw.cfg.keepalive_s
         ping = _keepalive_frame(path)
         q: asyncio.Queue = asyncio.Queue(maxsize=64)
+        wd = gw.cfg.watchdog
+        tr = gw.tracker.add(slot.user, path, est_tokens) if wd else None
+        sse = SSEContent(path)
+        loops = LoopDetector(gw.cfg.loop_min_chars, gw.cfg.loop_min_repeats) if wd else None
+        # Tool input (file contents for Write/Edit) can legitimately repeat lines (fixtures, tables,
+        # zero-filled data), and a trip there costs a retry, so it needs far more evidence.
+        tool_loops = LoopDetector(gw.cfg.loop_min_chars * 3, gw.cfg.loop_min_repeats * 2,
+                                  long_period=400, long_repeats=6) if wd else None
+
+        def note_trip(kind: str, detail: str):
+            gw.stats[kind + "s"] += 1
+            if tr:
+                tr.tripped = kind
+            log.warning("watchdog %s: req=%s user=%s path=%s phase=%s age=%.0fs est_tokens=%s "
+                        "engine=%s bytes=%s %s", kind, tr.id if tr else "-", slot.user, path,
+                        tr.phase if tr else "-", time.time() - tr.t_start if tr else 0,
+                        est_tokens, tr.engine_id if tr else None, tr.bytes if tr else 0, detail)
 
         async def pump():
             try:
@@ -363,6 +438,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             try:
                 req = gw.client.build_request("POST", f"/v1/{path}", content=body,
                                               headers=gw.upstream_headers())
+                if tr:
+                    tr.set_phase("upstream")
                 try:
                     upstream = await gw.client.send(req, stream=True)
                 except Exception:
@@ -374,10 +451,33 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     await q.put(("reply", upstream.status_code, ctype, await upstream.aread()))
                     return
                 await q.put(("head", ctype))
+                looped = False
                 try:
                     async for chunk in upstream.aiter_raw():
                         slot.release_long()  # prefill is over once the engine sends anything
-                        await q.put(("chunk", chunk))
+                        if not wd:
+                            await q.put(("chunk", chunk))
+                            continue
+                        tr.last_byte = time.time()
+                        tr.bytes += len(chunk)
+                        if tr.phase != "streaming":
+                            tr.set_phase("streaming")
+                        for ev in sse.split(chunk):  # forward whole events only
+                            await q.put(("chunk", ev))
+                            if looped:
+                                continue
+                            text = sse.text(ev)
+                            tr.chars += len(text)
+                            hit = (loops if sse.closable() else tool_loops).feed(text)
+                            if hit:
+                                looped = True
+                                note_trip("loop", "period=%d repeats=%d sample=%r" % (
+                                    hit["period"], hit["repeats"], hit["sample"][:120]))
+                                if gw.cfg.loop_action == "stop":
+                                    await q.put(("loop", hit))
+                                    return
+                    if wd and sse.buf:
+                        await q.put(("chunk", sse.flush()))
                 except Exception:
                     gw.stats["upstream_errors"] += 1
                     await q.put(("error", 502, "upstream failed mid-stream"))
@@ -398,15 +498,28 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             except asyncio.TimeoutError:
                 return None
 
+        def done():
+            if tr:
+                gw.tracker.remove(tr)
+
         try:
             first = await next_item(ka)
         except BaseException:
             await _stop(task)
+            done()
             raise
-        if first is not None and first[0] == "error":
-            raise HTTPException(first[1], first[2])
-        if first is not None and first[0] == "reply":
+        if first is not None and first[0] in ("error", "reply"):
+            await _stop(task)
+            done()
+            if first[0] == "error":
+                raise HTTPException(first[1], first[2])
             return Response(first[3], status_code=first[1], media_type=first[2])
+
+        def stalled() -> float | None:
+            if not wd:
+                return None
+            age = gw.tracker.stall_age(tr)
+            return age if age is not None and age >= gw.cfg.stall_s else None
 
         async def gen():
             item = first
@@ -418,6 +531,13 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     if item is None:
                         item = await next_item(ka)
                         if item is None:
+                            age = stalled()
+                            if age is not None:
+                                note_trip("stall", "no progress for %.0fs" % age)
+                                await _stop(task)
+                                if _at_event_boundary(tail):
+                                    yield _error_frame(path, 529, "stalled: no engine progress for %.0f s" % age)
+                                return
                             if _at_event_boundary(tail):
                                 yield ping
                             continue
@@ -434,9 +554,22 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     elif kind == "reply":
                         yield _error_frame(path, item[1], item[3].decode(errors="replace")[:2000])
                         return
+                    elif kind == "loop":
+                        # The pump is already returning; let its finally close the engine stream
+                        # (a cancel now would interrupt that close and leave the engine generating).
+                        await asyncio.wait({task}, timeout=10)
+                        await _stop(task)
+                        if not _at_event_boundary(tail):
+                            return
+                        if sse.closable():
+                            yield sse.close_frames(LOOP_NOTE)
+                        else:
+                            yield _error_frame(path, 529, "repeated output detected; generation stopped")
+                        return
                     item = None
             finally:
                 await _stop(task)
+                done()
 
         ctype = first[1] if first is not None and first[0] == "head" else "text/event-stream"
         return StreamingResponse(gen(), status_code=200, media_type=ctype)
@@ -497,6 +630,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def status(request: Request):
         gw.auth(request)
         return {**gw.stats, "active_by_key": dict(gw.active_by_key),
+                "watchdog": gw.tracker.snapshot() if gw.cfg.watchdog else None,
                 "global_limit": gw.cfg.global_concurrency, "per_key_limit": gw.cfg.per_key_concurrency,
                 "long_prompt_tokens": gw.cfg.long_prompt_tokens, "max_queue": gw.cfg.max_queue,
                 "ts": time.time()}

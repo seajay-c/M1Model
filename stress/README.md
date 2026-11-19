@@ -31,7 +31,7 @@ Every session is classified as `pass`, `wrong_answer` (transport fine, check fai
 | Where | What |
 |---|---|
 | `driver.py`, `tasks.py`, `probe.py` | run on vm1 (`~/stress/suite`), systemd user unit `m1stress-<name>` |
-| `m1_monitor.py` | runs on the M1, LaunchAgent `local.m1model.stressmon`: swap, memory, compressor, thermal limit, engine/gateway RSS and PID (restarts), `/status`, new error lines from engine/gateway/health logs |
+| `m1_monitor.py` | runs on the M1, LaunchAgent `local.m1model.stressmon`: swap, memory, compressor, thermal limit, engine/gateway RSS and PID (restarts), `/status` (including `stalls`, `loops` and the `watchdog` section: each in-flight streaming request's phase and progress), new error lines from engine/gateway/health logs |
 | `report.py` | per-tier outcomes, p50/p90 wall time and TTFT, client retry events, tool errors, probe failures, server error classes, hourly timeline |
 | `stress.sh` | `start / status / report / set / stop / kill <name>` |
 | `FINDINGS.md` | check-in log: errors found, root causes, tuning changes |

@@ -81,18 +81,22 @@ export ANTHROPIC_DEFAULT_OPUS_MODEL="$MODEL"
 export ANTHROPIC_DEFAULT_SONNET_MODEL="$MODEL"
 export ANTHROPIC_DEFAULT_HAIKU_MODEL="$MODEL"
 export CLAUDE_CODE_SUBAGENT_MODEL="$MODEL"
-# Compact well before the model's 262k limit (Claude Code assumes 1M for unknown models).
-# 90k, not more: an uncached prompt prefills at ~60-100 tok/s, so 90k is ~15-25 min worst
-# case, inside the 60 min timeouts; smaller prompts are also faster every turn.
-export CLAUDE_CODE_AUTO_COMPACT_WINDOW="${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-90000}"
-# Claude Code gives up on a request after 10 min by default; an uncached 68k-token prompt
-# takes ~12.5 min to prefill on the 27B. 60 min = the gateway's request timeout.
-export API_TIMEOUT_MS="${API_TIMEOUT_MS:-3600000}"
+# How long requests may take: the gateway sends keepalive pings while a request is queued, in
+# prefill, or generating silently, so the client never sees silence; its watchdog decides
+# liveness from real engine progress and cuts stalls (no progress for 5 min -> retryable error)
+# and repeating output. The client-side limits below are only backstops.
+#
+# Compact near the model's native 262,144-token context (Claude Code assumes 1M for unknown
+# models). Claude Code reserves room for output below this window, so compaction lands around
+# 220-235k. An uncached prompt that size prefills for 40-70 min on the 27B; the pings and the
+# watchdog make that safe. Compaction is costly here (20 min to 2 h per summary), so rarer is better.
+export CLAUDE_CODE_AUTO_COMPACT_WINDOW="${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-250000}"
+# Claude Code gives up on a request after 10 min by default. 2 h = the gateway's backstop.
+export API_TIMEOUT_MS="${API_TIMEOUT_MS:-7200000}"
 # Separate from API_TIMEOUT_MS: Claude Code's stream watchdog aborts and retries a stream that
-# sends no SSE event for max(CLAUDE_STREAM_IDLE_TIMEOUT_MS, 300 s). Before the gateway's keepalive
-# pings, any prompt needing > 5 min of prefill (~30k+ uncached tokens) looped forever (stress s1,
-# 2026-11-13: a 49k prompt aborted at exactly 300 s twice). Kept as a second layer for direct
-# engine routes; 30 min is the byte watchdog's hard cap and covers a 90k-token prefill.
+# sends no SSE event for max(CLAUDE_STREAM_IDLE_TIMEOUT_MS, 300 s). The gateway's pings keep it
+# fed; 30 min (the variable's maximum) is a second layer for routes without the gateway. Stress
+# s1 (2026-11-13) also found a fixed 360 s no-data abort no variable reaches: only pings fix it.
 export CLAUDE_STREAM_IDLE_TIMEOUT_MS="${CLAUDE_STREAM_IDLE_TIMEOUT_MS:-1800000}"
 # No telemetry/update checks to Anthropic while running locally.
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
