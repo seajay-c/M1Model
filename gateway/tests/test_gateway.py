@@ -62,6 +62,10 @@ def make_gw(fake):
     servers = []
 
     def _make(**kw):
+        # Never follow the real engine log from tests: no log = stall detection off unless a test
+        # passes its own engine_log.
+        kw.setdefault("engine_log", "/nonexistent/m1model-test-engine.log")
+        kw.setdefault("engine_log_poll_s", 0.02)
         cfg = Config(upstream=kw.pop("upstream", fake.url), keys=KEYS, disconnect_poll_s=0.05, **kw)
         app = create_app(cfg)
         s = Server(app).__enter__()
@@ -325,12 +329,17 @@ async def test_queued_stream_gets_keepalives_while_waiting(make_gw, fake):
     assert gw.gw.stats["active"] == 0
 
 
-async def test_no_keepalive_inside_an_event(make_gw):
-    gw = make_gw(keepalive_s=0.05)
+@pytest.mark.parametrize("watchdog", [False, True])
+async def test_no_keepalive_inside_an_event(make_gw, watchdog):
+    gw = make_gw(keepalive_s=0.05, watchdog=watchdog)
     status, text = await stream_text(gw, "/v1/chat/completions",
                                      body(stream=True, fake_chunks=2, fake_split_pause=0.3))
-    assert status == 200 and ": keepalive" not in text
-    assert text.count("data: ") == 3
+    assert status == 200 and text.count("data: ") == 3
+    if not watchdog:  # raw relay: the half-sent event blocks pings
+        assert ": keepalive" not in text
+    # with the watchdog the gateway forwards whole events, so pings may fall between them
+    for ev in filter(None, text.split("\n\n")):
+        assert ev == ": keepalive" or (ev.startswith("data: ") and ev.count("data: ") == 1), ev
 
 
 async def test_fast_errors_keep_their_status(make_gw):

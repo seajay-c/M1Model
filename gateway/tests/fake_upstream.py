@@ -6,6 +6,10 @@ Request body extras control behaviour:
   fake_chunk_delay  seconds between chunks
   fake_agent        scripted tool-calling behaviour for agent-mode tests (see _agent_reply)
   fake_url          URL the scripted model passes to fetch_url / view_image
+  fake_hang         streaming: send the first event, then go silent until cancelled
+  fake_loop         streaming: send this text as a delta over and over (up to 5000 times)
+  fake_tool_loop    streaming: same, but inside a tool call's arguments / input_json_delta
+  fake_text         streaming: list of text deltas to send
 It records how many requests were in flight at once, and every agent-mode body.
 Also serves a fake SearXNG (/search) and a test page (/page).
 """
@@ -61,6 +65,11 @@ def create_fake() -> FastAPI:
             enter(tag); ok = False
             try:
                 await asyncio.sleep(delay)
+                if _special(b):
+                    async for ev in _oai_special(b, cd, request):
+                        yield ev
+                    ok = True
+                    return
                 for i in range(n):
                     d = {"choices": [{"index": 0, "delta": {"content": f"t{i} "}}]}
                     ev = f"data: {json.dumps(d)}\n\n".encode()
@@ -82,9 +91,19 @@ def create_fake() -> FastAPI:
         st["bodies"].append(b)
         if b.get("stream"):
             delay = float(b.get("fake_delay", 0))
+            tag = b.get("tag", "")
 
             async def agen():
                 await asyncio.sleep(delay)  # silent "prefill"
+                if _special(b):
+                    enter(tag); ok = False
+                    try:
+                        async for ev in _anth_special(b, float(b.get("fake_chunk_delay", 0.001)), request):
+                            yield ev
+                        ok = True
+                    finally:
+                        leave(tag, ok)
+                    return
                 for name in ("message_start", "content_block_delta", "message_stop"):
                     yield f"event: {name}\ndata: {json.dumps({'type': name})}\n\n".encode()
                     if name == "message_start":  # silent tool-call generation (the engine buffers it)
@@ -113,6 +132,60 @@ def create_fake() -> FastAPI:
         return {"object": "list", "data": [{"id": "fake-model", "object": "model"}]}
 
     return app
+
+
+def _special(b):
+    return any(b.get(k) for k in ("fake_hang", "fake_loop", "fake_tool_loop", "fake_text"))
+
+
+def _sse(name, d):
+    return f"event: {name}\ndata: {json.dumps(d)}\n\n".encode()
+
+
+async def _anth_special(b, cd, request):
+    yield _sse("message_start", {"type": "message_start", "message": {"id": "msg_1", "type": "message",
+                                  "role": "assistant", "content": [], "usage": {"input_tokens": 1}}})
+    if b.get("fake_hang"):
+        await asyncio.sleep(3600)
+    tool = bool(b.get("fake_tool_loop"))
+    block = {"type": "tool_use", "id": "toolu_1", "name": "Write", "input": {}} if tool else {"type": "text", "text": ""}
+    yield _sse("content_block_start", {"type": "content_block_start", "index": 0, "content_block": block})
+    texts = b.get("fake_text") or [b.get("fake_tool_loop") or b.get("fake_loop")] * 5000
+    for t in texts:
+        delta = {"type": "input_json_delta", "partial_json": t} if tool else {"type": "text_delta", "text": t}
+        yield _sse("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": delta})
+        await asyncio.sleep(cd)
+        if await request.is_disconnected():
+            raise asyncio.CancelledError
+    yield _sse("content_block_stop", {"type": "content_block_stop", "index": 0})
+    yield _sse("message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn"},
+                                 "usage": {"output_tokens": len(texts)}})
+    yield _sse("message_stop", {"type": "message_stop"})
+
+
+async def _oai_special(b, cd, request):
+    def chunk(delta, finish=None):
+        d = {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "fake-model",
+             "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+        return f"data: {json.dumps(d)}\n\n".encode()
+    yield chunk({"role": "assistant", "content": ""})
+    if b.get("fake_hang"):
+        await asyncio.sleep(3600)
+    tool = b.get("fake_tool_loop")
+    texts = b.get("fake_text") or [tool or b.get("fake_loop")] * 5000
+    for i, t in enumerate(texts):
+        if tool:
+            tc = {"index": 0, "function": {"arguments": t}}
+            if i == 0:
+                tc.update(id="call_1", type="function", function={"name": "write", "arguments": t})
+            yield chunk({"tool_calls": [tc]})
+        else:
+            yield chunk({"content": t})
+        await asyncio.sleep(cd)
+        if await request.is_disconnected():
+            raise asyncio.CancelledError
+    yield chunk({}, "tool_calls" if tool else "stop")
+    yield b"data: [DONE]\n\n"
 
 
 def _call(name, args):
