@@ -189,6 +189,9 @@ class LoopDetector:
             return None
         needle = buf[n - a:]
         end = n - 1  # occurrences must start before the anchor itself
+        # Candidates come smallest period first. Once the tail repeats with some period, longer
+        # candidates are just multiples of it (12 copies of a 59-char line also look like 3 copies
+        # of a 236-char block), so only that smallest period is judged.
         for _ in range(32):
             p = buf.rfind(needle, 0, end)
             if p < 0:
@@ -203,10 +206,13 @@ class LoopDetector:
             r = 1
             while n - (r + 1) * d >= 0 and buf[n - (r + 1) * d:n - r * d] == block:
                 r += 1
+            if r < 2:
+                continue
             span = r * d
             if (r >= self.min_repeats and span >= self.min_chars) or \
                     (d >= self.long_period and r >= self.long_repeats):
                 return {"period": d, "repeats": r, "span": span, "sample": block[:200]}
+            return None  # the smallest period didn't qualify; its multiples mustn't either
         return None
 
 

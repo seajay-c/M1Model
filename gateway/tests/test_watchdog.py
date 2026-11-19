@@ -55,6 +55,8 @@ def test_loop_repeated_tool_json():
     "| name | value |\n|---|---|\n" + "".join(f"| key_{i} | {i * 3.5} |\n" for i in range(150)),
     "Some text." + " " * 5000 + "end",
     "Unique start. " + "".join(f"w{i} " for i in range(250)) * 2,  # a ~1k block twice: too few repeats
+    # 12 copies of a 59-char line (708 chars): its multiples (a 236-char block x3) mustn't count
+    "Start.\n" + "The gateway keeps the stream alive while the engine works.\n" * 12,
 ])
 def test_no_loop_on_normal_output(text):
     assert feed_all(text) is None
