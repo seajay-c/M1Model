@@ -58,6 +58,16 @@ On another tailnet machine, copy the script over and put the `claude-code` key i
 binary path. vm1 has it as `~/.local/bin/claude-omniroute`; T3 Code there uses it as a second Claude provider
 (Settings → Providers → Add provider → Claude, binary path `/home/vm1/.local/bin/claude-omniroute`), next to the
 normal Claude one.
+**Permissions:** auto mode's safety check runs on Anthropic's servers and can't run against the M1, so `claude-m1` loads
+`scripts/claude-m1-guard.py` as a local PreToolUse hook: routine actions run, git push / publish / ssh / sudo / `curl | sh`
+ask, destructive commands and credential reads are denied. Starts in acceptEdits; auto mode works too. `M1_GUARD=0` turns it
+off, `M1_GUARD_ASK=deny|allow` resolves asks unattended. Copy the guard next to `claude-m1` on other machines.
+
+**Delegating from your main Claude Code session:** `m1-task --cwd DIR "task"` (`scripts/m1-task.py`) runs one unattended
+`claude-m1 -p` task and prints a short report (result, guard refusals, changed files, new commits, transcript path). The
+`m1` skill (`system/claude-skills/m1/`) tells Opus when and how to use it and to check the diff. Install on this Mac:
+`ln -sfn $PWD/system/claude-skills/m1 ~/.claude/skills/m1` and `ln -sfn $PWD/scripts/m1-task.py ~/.local/bin/m1-task`.
+Then say "send this to the M1" or `/m1 <task>`.
 Check its work: this is a 27B local model, not Opus. It's slow on big prompts (see Limits), so long Claude Code sessions take a while per turn until the prompt cache warms up.
 
 ## Limits

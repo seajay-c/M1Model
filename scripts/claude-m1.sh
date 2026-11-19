@@ -8,6 +8,21 @@
 #
 # Route can also be set with M1_VIA=omniroute.
 #
+# Permissions: Claude Code's auto mode needs a classifier on Anthropic's servers, which cannot
+# run when requests go to the M1, so on its own it denies every Bash call. Every session here
+# therefore loads scripts/claude-m1-guard.py as a PreToolUse hook that decides locally: routine
+# actions run, outward/irreversible ones (git push, publish, ssh, sudo, curl | sh) ask, destructive or
+# secret-reading ones are denied with a reason. Sessions start in acceptEdits; auto mode
+# (--permission-mode auto, or Shift+Tab) works the same way. default/plan modes keep the
+# normal prompts. Not added when you pass your own --settings (the stress suite does).
+#   M1_GUARD=0           no guard (plain Claude Code permissions)
+#   M1_GUARD_ASK=deny    unattended: every "ask" becomes a deny     (=allow: becomes an allow)
+#   decisions other than allow are logged to ~/.cache/claude-m1/guard.log
+#
+# Install elsewhere (vm1): copy both files into the same directory, e.g.
+#   scp scripts/claude-m1.sh vm1@100.100.88.116:.local/bin/claude-m1
+#   scp scripts/claude-m1-guard.py vm1@100.100.88.116:.local/bin/claude-m1-guard.py
+#
 # Keys:
 #   direct:    $M1_CLAUDE_KEY, else ~/.config/m1model/claude-code.key, else the claude-code entry in
 #              ~/.config/m1model/gateway.env (only exists on the M1 itself).
@@ -44,6 +59,18 @@ case "$via" in
 esac
 [[ -n "$key" ]] || { echo "no key for route '$via' (see header of $0)" >&2; exit 1; }
 
+# Started from inside another Claude Code session (an Opus session delegating with m1-task):
+# that session's own auth and host variables (OAuth token, SDK host auth, messaging socket...)
+# would win over the M1 key below and every request gets a 401. Drop them; keep the knobs this
+# script reads and the config dir.
+if [[ -n "${CLAUDECODE:-}" || -n "${CLAUDE_CODE_ENTRYPOINT:-}" ]]; then
+  while IFS= read -r v; do
+    case "$v" in
+      CLAUDE_CODE_AUTO_COMPACT_WINDOW|CLAUDE_STREAM_IDLE_TIMEOUT_MS|CLAUDE_CONFIG_DIR|CLAUDE_CODE_MAX_OUTPUT_TOKENS) ;;
+      CLAUDECODE|CLAUDE_*|ANTHROPIC_*) unset "$v" ;;
+    esac
+  done < <(compgen -e)
+fi
 # An Anthropic key in the environment would win over the token below.
 unset ANTHROPIC_API_KEY
 export ANTHROPIC_BASE_URL="$URL"
@@ -70,4 +97,21 @@ export CLAUDE_STREAM_IDLE_TIMEOUT_MS="${CLAUDE_STREAM_IDLE_TIMEOUT_MS:-1800000}"
 # No telemetry/update checks to Anthropic while running locally.
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 
-exec claude "$@"
+# Local permission guard (see header).
+guard_args=()
+if [[ "${M1_GUARD:-1}" != 0 ]] && [[ " $* " != *" --settings "* && " $* " != *" --settings="* ]]; then
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  guard=""
+  for g in "$here/claude-m1-guard.py" "$HOME/.local/bin/claude-m1-guard.py"; do
+    [[ -f "$g" ]] && { guard="$g"; break; }
+  done
+  if [[ -z "$guard" ]]; then
+    echo "claude-m1: claude-m1-guard.py not found next to $0; running without the guard (auto mode will deny Bash)" >&2
+  elif ! command -v python3 >/dev/null; then
+    echo "claude-m1: python3 not found; running without the guard (auto mode will deny Bash)" >&2
+  else
+    guard_args=(--settings "{\"permissions\":{\"defaultMode\":\"acceptEdits\"},\"hooks\":{\"PreToolUse\":[{\"matcher\":\"*\",\"hooks\":[{\"type\":\"command\",\"command\":\"python3 '$guard'\",\"timeout\":10}]}]}}")
+  fi
+fi
+
+exec claude ${guard_args[@]+"${guard_args[@]}"} "$@"
