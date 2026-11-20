@@ -22,7 +22,7 @@ case "$ENGINE" in
     # prompt every turn; without it a 27k-token turn re-prefills in ~41 s. Blocks are 16 tokens.
     export APC_ENABLED="${APC_ENABLED:-1}"
     export APC_NUM_BLOCKS="${APC_NUM_BLOCKS:-16384}"          # ~262k tokens in memory
-    export APC_MEMORY_MAX_GB="${APC_MEMORY_MAX_GB:-12}"
+    export APC_MEMORY_MAX_GB="${APC_MEMORY_MAX_GB:-4}"   # was 12; a 202k-token prefill peaks at the 55 GB wired limit with 4 (233k ran out at 12)
     export APC_DISK_PATH="${APC_DISK_PATH:-$HOME/models/apc-cache}"   # SSD spill, survives restarts
     export APC_DISK_MAX_GB="${APC_DISK_MAX_GB:-60}"
     # Max wait for the next token, in seconds (default 600). A backstop only: the gateway's watchdog

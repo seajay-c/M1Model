@@ -74,7 +74,7 @@ Check its work: this is a 27B local model, not Opus. It's slow on big prompts (s
 
 | | |
 |---|---|
-| Context | 262k tokens. Claude Code compacts near 250k (`claude-m1.sh` sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW=250000`; it actually compacts around 220-235k). An uncached prompt that size takes 40-70 min before the first token. |
+| Context | 262k tokens on paper, about 200k in practice: an uncached 233k-token prompt runs the GPU out of memory (55 GB wired limit), 202k fits. Claude Code compacts around 165-185k (`claude-m1.sh` sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000`). Uncached prefill slows as context grows: 100k ≈ 21 min, 160k ≈ 40 min, 200k ≈ 58 min. |
 | Concurrency | 4 requests generate at once; 3 per key. Prompts over 8k tokens prefill one at a time. |
 | Queue | 64 waiting requests; past that, `503` with `Retry-After`. |
 | Timeouts | Streaming requests get an SSE ping every 15 s of silence, so clients never time out. A watchdog judges them by real progress instead: no bytes and no engine progress (engine log) for 300 s → `overloaded_error` (clients retry); a response that turns into the same block repeated → ended as `max_tokens` with a note. The 7200 s queue and request limits are backstops. Live view: `/status` → `watchdog`. |
