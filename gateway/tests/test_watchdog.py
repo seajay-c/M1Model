@@ -132,6 +132,16 @@ def test_tail_skips_history_then_follows(tmp_path):
     assert t.match(104.0, 5000, set()) == "r1" and t.match(104.0, 50, set()) is None
 
 
+def test_tail_drops_requests_that_stop_updating(tmp_path):
+    # e.g. a Metal OOM: "Request failed" carries no id, so the prefill entry would stay forever.
+    t = EngineLogTail(str(tmp_path / "engine.log"))
+    t.feed(L("Prefill progress: request=oom tokens=227328/232974 (97.6%)"), 0.0)
+    t.feed(L("Request failed: endpoint=/v1/messages stream=True error=[METAL] Insufficient Memory"), 1.0)
+    assert "oom" in t.requests
+    t.feed(L("Prefill progress: request=next tokens=2048/9000 (22.8%)"), 700.0)
+    assert set(t.requests) == {"next"}
+
+
 def test_tail_rotation_truncation_and_missing(tmp_path):
     p = tmp_path / "engine.log"
     p.write_text("x" * 1000 + "\n")

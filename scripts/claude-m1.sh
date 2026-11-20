@@ -86,11 +86,12 @@ export CLAUDE_CODE_SUBAGENT_MODEL="$MODEL"
 # liveness from real engine progress and cuts stalls (no progress for 5 min -> retryable error)
 # and repeating output. The client-side limits below are only backstops.
 #
-# Compact near the model's native 262,144-token context (Claude Code assumes 1M for unknown
-# models). Claude Code reserves room for output below this window, so compaction lands around
-# 220-235k. An uncached prompt that size prefills for 40-70 min on the 27B; the pings and the
-# watchdog make that safe. Compaction is costly here (20 min to 2 h per summary), so rarer is better.
-export CLAUDE_CODE_AUTO_COMPACT_WINDOW="${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-250000}"
+# Compaction window: 200k (Claude Code assumes 1M for unknown models). Claude Code reserves room
+# for output below it, so it compacts around 165-185k. Measured on the M1 (2026-11-19): an uncached
+# 202k-token prompt prefills in 58 min and peaks at the 55 GB GPU wired limit; 233k ran out of GPU
+# memory at 97.6%. So 200k is the ceiling, and it needs APC_MEMORY_MAX_GB=4 on the engine.
+# Compaction is costly here (20 min to 2 h per summary), so rarer is better.
+export CLAUDE_CODE_AUTO_COMPACT_WINDOW="${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-200000}"
 # Claude Code gives up on a request after 10 min by default. 2 h = the gateway's backstop.
 export API_TIMEOUT_MS="${API_TIMEOUT_MS:-7200000}"
 # Separate from API_TIMEOUT_MS: Claude Code's stream watchdog aborts and retries a stream that

@@ -48,6 +48,7 @@ class EngineLogTail:
         self.available = False
         self.last_progress = 0.0           # clock() of the last line that shows the engine working
         self.requests: dict[str, dict] = {}
+        self.stale_s = 600
         self.queued: deque = deque(maxlen=64)  # (clock, engine_id, prompt_tokens) for id matching
         self._f = None
         self._ino = None
@@ -128,10 +129,11 @@ class EngineLogTail:
                 r["generated"] = int(kv["generated_tokens"])
         elif kind in ("Decode completed", "Generation cancelled"):
             self.requests.pop(rid, None)
-        # Anything not updated for an hour is gone (a missed completion line).
-        if len(self.requests) > 32:
-            for k in [k for k, v in self.requests.items() if now - v["t"] > 3600]:
-                del self.requests[k]
+        # A failed request ("Request failed", e.g. a Metal OOM) logs no id, and an engine restart
+        # logs nothing, so entries that stop updating are dropped. Even at ~35 tok/s a long prefill
+        # logs progress every ~60 s, and decode every few seconds.
+        for k in [k for k, v in self.requests.items() if now - v["t"] > self.stale_s]:
+            del self.requests[k]
 
     def progress_age(self, now: float | None = None) -> float | None:
         """Seconds since the engine last showed progress; None if the log isn't readable."""
