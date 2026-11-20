@@ -23,6 +23,12 @@ case "$ENGINE" in
     export APC_ENABLED="${APC_ENABLED:-1}"
     export APC_NUM_BLOCKS="${APC_NUM_BLOCKS:-16384}"          # ~262k tokens in memory
     export APC_MEMORY_MAX_GB="${APC_MEMORY_MAX_GB:-4}"   # was 12; a 202k-token prefill peaks at the 55 GB wired limit with 4 (233k ran out at 12)
+    # The SSD tier is required for long contexts: it is write-through (~24-50 GB/day in normal use,
+    # ~0.5-1%/yr of this SSD's rated life), and it is where a long conversation's cache survives
+    # while the next turn's prefill takes the RAM. RAM-only (APC_DISK_ENABLED=0, 10 GB) was tested
+    # 2026-11-19: a 152k conversation's cache was evicted by its own next turn, which re-prefilled
+    # from token 0 (~37 min).
+    export APC_DISK_ENABLED="${APC_DISK_ENABLED:-1}"
     export APC_DISK_PATH="${APC_DISK_PATH:-$HOME/models/apc-cache}"   # SSD spill, survives restarts
     export APC_DISK_MAX_GB="${APC_DISK_MAX_GB:-60}"
     # Max wait for the next token, in seconds (default 600). A backstop only: the gateway's watchdog
