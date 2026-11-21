@@ -50,6 +50,11 @@ class Config:
     per_key_concurrency: int = 3       # one client can never take every slot
     long_prompt_tokens: int = 8000     # prompts above this share a single lane
     long_concurrency: int = 1
+    # Prompts above this hold a single "huge" lane for their whole run, prefill AND decode. One
+    # ~200k-token prompt alone reaches the M1's 55 GB GPU wired limit (233k ran out of memory,
+    # 2026-11-19), so two must never be in flight together. Taken before the long-prompt lane, so a
+    # waiting huge request never blocks ordinary long prefills. 0 = off.
+    huge_prompt_tokens: int = 120000
     max_queue: int = 64                # max requests waiting at once
     # Wall-clock backstops only. Streaming requests are judged by the watchdog (engine progress),
     # so these just need to exceed the slowest legitimate wait: an uncached ~250k-token prefill.
@@ -89,6 +94,7 @@ class Config:
             per_key_concurrency=int(_env("PER_KEY_CONCURRENCY", "3")),
             long_prompt_tokens=int(_env("LONG_PROMPT_TOKENS", "8000")),
             long_concurrency=int(_env("LONG_CONCURRENCY", "1")),
+            huge_prompt_tokens=int(_env("HUGE_PROMPT_TOKENS", "120000")),
             max_queue=int(_env("MAX_QUEUE", "64")),
             queue_timeout_s=float(_env("QUEUE_TIMEOUT_S", "7200")),
             request_timeout_s=float(_env("REQUEST_TIMEOUT_S", "7200")),
@@ -123,6 +129,11 @@ def estimate_prompt_tokens(body: dict) -> int:
             chars += sum(len(p.get("text", "")) for p in c if isinstance(p, dict))
         if m.get("tool_calls"):
             chars += len(json.dumps(m["tool_calls"]))
+    system = body.get("system")
+    if isinstance(system, str):
+        chars += len(system)
+    elif isinstance(system, list):
+        chars += sum(len(p.get("text", "")) for p in system if isinstance(p, dict))
     if isinstance(body.get("prompt"), str):
         chars += len(body["prompt"])
     if body.get("tools"):
@@ -139,6 +150,7 @@ class Gateway:
         self.cfg = cfg
         self.global_sem = asyncio.Semaphore(cfg.global_concurrency)
         self.long_sem = asyncio.Semaphore(cfg.long_concurrency)
+        self.huge_sem = asyncio.Semaphore(1)
         self.key_sems: dict[str, asyncio.Semaphore] = defaultdict(
             lambda: asyncio.Semaphore(cfg.per_key_concurrency))
         self.stats = {"waiting": 0, "active": 0, "served": 0, "rejected": 0,
@@ -167,15 +179,19 @@ class Gateway:
 
 
 class Slot:
-    """Holds per-key, (optional) long-lane and global semaphores for one request."""
+    """Holds per-key, (optional) huge-lane, (optional) long-lane and global semaphores."""
 
-    def __init__(self, gw: Gateway, user: str, long: bool):
-        self.gw, self.user, self.long = gw, user, long
+    def __init__(self, gw: Gateway, user: str, tokens: int):
+        self.gw, self.user = gw, user
+        self.long = tokens > gw.cfg.long_prompt_tokens
+        self.huge = bool(gw.cfg.huge_prompt_tokens) and tokens > gw.cfg.huge_prompt_tokens
         self.held: list[asyncio.Semaphore] = []
         self.active = False
 
     async def _take_all(self):
         sems = [self.gw.key_sems[self.user]]
+        if self.huge:  # before the long lane: a waiting huge request must not hold it
+            sems.append(self.gw.huge_sem)
         if self.long:
             sems.append(self.gw.long_sem)
         sems.append(self.gw.global_sem)
@@ -347,9 +363,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         wants_stream = bool(parsed.get("stream"))
         if path == "chat/completions" and "server_tools" in parsed:
             return await agent_request(parsed, user, request, wants_stream)
-        long = estimate_prompt_tokens(parsed) > gw.cfg.long_prompt_tokens
-
-        slot = Slot(gw, user, long)
+        slot = Slot(gw, user, estimate_prompt_tokens(parsed))
         if wants_stream and gw.cfg.keepalive_s > 0:
             return await stream_with_keepalive(path, body, slot, request,
                                                estimate_prompt_tokens(parsed))
@@ -577,7 +591,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def model_call(payload: dict, user: str, request: Request) -> tuple[int, dict]:
         """One non-streaming engine call that holds a slot only while it runs."""
         payload = {**payload, "stream": False}
-        slot = Slot(gw, user, estimate_prompt_tokens(payload) > gw.cfg.long_prompt_tokens)
+        slot = Slot(gw, user, estimate_prompt_tokens(payload))
         await slot.acquire(request)
         try:
             r = await gw.client.post("/v1/chat/completions", json=payload, headers=gw.upstream_headers())
@@ -632,7 +646,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return {**gw.stats, "active_by_key": dict(gw.active_by_key),
                 "watchdog": gw.tracker.snapshot() if gw.cfg.watchdog else None,
                 "global_limit": gw.cfg.global_concurrency, "per_key_limit": gw.cfg.per_key_concurrency,
-                "long_prompt_tokens": gw.cfg.long_prompt_tokens, "max_queue": gw.cfg.max_queue,
+                "long_prompt_tokens": gw.cfg.long_prompt_tokens,
+                "huge_prompt_tokens": gw.cfg.huge_prompt_tokens, "huge_busy": gw.huge_sem.locked(),
+                "max_queue": gw.cfg.max_queue,
                 "ts": time.time()}
 
     @app.get("/health")
