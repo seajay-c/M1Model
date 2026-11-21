@@ -383,3 +383,37 @@ async def test_keepalive_off_restores_plain_passthrough(make_gw):
     gw = make_gw(keepalive_s=0)
     status, text = await stream_text(gw, "/v1/chat/completions", body(stream=True, delay=0.3))
     assert status == 200 and "keepalive" not in text
+
+
+# --- huge lane (one ~200k prompt fills the M1's GPU memory) ---------------------------------------
+
+@pytest.mark.parametrize("keepalive", [0, 0.1])
+async def test_huge_prompts_run_one_at_a_time_through_decode(make_gw, fake, keepalive):
+    gw = make_gw(global_concurrency=4, per_key_concurrency=4, long_prompt_tokens=100,
+                 huge_prompt_tokens=1000, keepalive_s=keepalive)
+    huge = "x" * 8000
+    first = asyncio.create_task(stream_text(gw, "/v1/chat/completions",
+                                            body("h1", 0.1, stream=True, content=huge, fake_chunks=5, fake_chunk_delay=0.1)))
+    await asyncio.sleep(0.3)  # h1 is decoding: it has left the long lane but still holds the huge one
+    assert gw.gw.huge_sem.locked() and not gw.gw.long_sem.locked()
+    t0 = time.monotonic()
+    r_long = await post(gw, body("long", 0.0, content="x" * 2000), KEY_B)   # long, not huge: not blocked
+    assert r_long.status_code == 200 and time.monotonic() - t0 < 0.3
+    second = await post(gw, body("h2", 0.0, content=huge), KEY_B)
+    assert second.status_code == 200
+    await first
+    log = [e for e in fake.st["log"] if e[1] in ("h1", "h2")]
+    assert log == [("start", "h1"), ("end", "h1"), ("start", "h2"), ("end", "h2")]
+    assert not gw.gw.huge_sem.locked()
+
+
+async def test_huge_lane_off(make_gw, fake):
+    gw = make_gw(global_concurrency=4, per_key_concurrency=4, huge_prompt_tokens=0)
+    rs = await asyncio.gather(*(post(gw, body(f"h{i}", 0.3, content="x" * 8000)) for i in range(2)))
+    assert [r.status_code for r in rs] == [200, 200] and fake.st["max_in_flight"] == 2
+
+
+def test_estimate_counts_anthropic_system_prompt():
+    from gateway import estimate_prompt_tokens
+    b = {"system": [{"type": "text", "text": "s" * 4000}], "messages": [{"role": "user", "content": "u" * 400}]}
+    assert estimate_prompt_tokens(b) == 1100
