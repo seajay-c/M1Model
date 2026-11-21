@@ -416,4 +416,17 @@ async def test_huge_lane_off(make_gw, fake):
 def test_estimate_counts_anthropic_system_prompt():
     from gateway import estimate_prompt_tokens
     b = {"system": [{"type": "text", "text": "s" * 4000}], "messages": [{"role": "user", "content": "u" * 400}]}
-    assert estimate_prompt_tokens(b) == 1100
+    assert estimate_prompt_tokens(b) == 1101  # + "user" role
+
+
+def test_estimate_counts_tool_blocks():
+    from gateway import estimate_prompt_tokens
+    b = {"messages": [
+        {"role": "assistant", "content": [
+            {"type": "thinking", "thinking": "t" * 400, "signature": "S" * 9000},
+            {"type": "tool_use", "id": "toolu_1", "name": "Read", "input": {"p": "x" * 390}}]},
+        {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "toolu_1",
+             "content": [{"type": "text", "text": "r" * 4000}]}]}]}
+    # thinking 400 + "Read" 4 + json input 400 + result 4000 + role strings
+    assert 1195 <= estimate_prompt_tokens(b) <= 1210

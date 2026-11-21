@@ -118,22 +118,33 @@ class Config:
         )
 
 
+_SKIP_KEYS = frozenset({"type", "id", "tool_use_id", "cache_control", "signature", "media_type"})
+
+
+def _text_chars(obj) -> int:
+    """Length of every string the chat template will render: text, thinking,
+    tool_result content, tool_use input. Skips ids, block types and signatures."""
+    if isinstance(obj, str):
+        return len(obj)
+    if isinstance(obj, list):
+        return sum(_text_chars(x) for x in obj)
+    if isinstance(obj, dict):
+        n = 0
+        for k, v in obj.items():
+            if k in _SKIP_KEYS:
+                continue
+            if k in ("input", "arguments") and not isinstance(v, str):
+                n += len(json.dumps(v))  # tool_use input is rendered as JSON
+            else:
+                n += _text_chars(v)
+        return n
+    return 0
+
+
 def estimate_prompt_tokens(body: dict) -> int:
     """Rough token estimate (~4 chars/token) of everything the engine must prefill."""
-    chars = 0
-    for m in body.get("messages") or []:
-        c = m.get("content")
-        if isinstance(c, str):
-            chars += len(c)
-        elif isinstance(c, list):
-            chars += sum(len(p.get("text", "")) for p in c if isinstance(p, dict))
-        if m.get("tool_calls"):
-            chars += len(json.dumps(m["tool_calls"]))
-    system = body.get("system")
-    if isinstance(system, str):
-        chars += len(system)
-    elif isinstance(system, list):
-        chars += sum(len(p.get("text", "")) for p in system if isinstance(p, dict))
+    chars = _text_chars(body.get("messages") or [])
+    chars += _text_chars(body.get("system") or "")
     if isinstance(body.get("prompt"), str):
         chars += len(body["prompt"])
     if body.get("tools"):
