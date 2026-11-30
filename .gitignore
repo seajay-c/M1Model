@@ -5,3 +5,6 @@
 .venv/
 __pycache__/
 .pytest_cache/
+
+# local host list (copy from hosts.conf.example)
+scripts/hosts.conf

@@ -11,7 +11,7 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-CONF="$HERE/hosts.conf"
+CONF="$HERE/hosts.conf"  # copy hosts.conf.example to hosts.conf first
 RSYNC_OPTS=(-a --checksum --human-readable)
 SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new"
 
